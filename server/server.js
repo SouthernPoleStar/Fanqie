@@ -1,0 +1,529 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const url = require('url');
+
+const fq = require('../src/fanqie');
+const { Store } = require('../src/store');
+const { Engine } = require('../src/engine');
+
+const ROOT = path.join(__dirname, '..');
+const UI_DIR = path.join(ROOT, 'ui');
+const PORT = Number(process.argv[2]) || 17866;
+
+const DATA_DIR = process.env.FQ_DATA_DIR || path.join(ROOT, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const store = new Store(DATA_DIR);
+
+/* ---------------- 登录态 / 评论 ---------------- */
+
+const SESSION_FILE = path.join(DATA_DIR, 'session.json');
+
+function loadSession() {
+  try {
+    return JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
+  } catch (e) {
+    return { cookie: '', name: '', avatar: '' };
+  }
+}
+
+function saveSession(s) {
+  fs.writeFileSync(SESSION_FILE, JSON.stringify(s, null, 2), 'utf8');
+}
+
+function userInfoFrom(data) {
+  const d = data || {};
+  const u = d.user_info || d.userInfo || d;
+  return {
+    name: u.user_name || u.name || u.screen_name || u.nickname || '已登录',
+    avatar: u.user_avatar || u.avatar_url || u.avatar_uri || '',
+    userId: String(u.user_id || u.uid || ''),
+  };
+}
+
+async function loginWithCookie(cookie) {
+  if (!cookie || cookie.length < 8) throw new Error('登录信息为空');
+  const res = await fq.httpGet('https://fanqienovel.com/api/user/info', {
+    headers: { Accept: 'application/json', Cookie: cookie, Referer: 'https://fanqienovel.com/' },
+  });
+  let json;
+  try {
+    json = JSON.parse(res.body);
+  } catch (e) {
+    throw new Error('登录校验失败');
+  }
+  if (json.code !== 0 && json.code !== '0') {
+    throw new Error(json.message || '登录状态无效');
+  }
+  const info = userInfoFrom(json.data);
+  saveSession({ cookie, name: info.name, avatar: info.avatar, userId: info.userId, at: Date.now() });
+  return info;
+}
+
+function mapComment(c) {
+  const u = c.user_info || {};
+  return {
+    id: String(c.comment_id || ''),
+    user: u.user_name || '书友',
+    avatar: u.user_avatar || '',
+    isAuthor: !!u.is_author,
+    text: c.text || '',
+    likes: Number(c.digg_count || 0),
+    replies: Number(c.reply_count || 0),
+    score: Number(c.score || 0),
+    time: Number(c.create_timestamp || 0),
+    itemId: String(c.item_id || ''),
+    replyList: (c.reply_list || []).slice(0, 3).map((r) => ({
+      user: (r.user_info || {}).user_name || '书友',
+      text: r.text || '',
+    })),
+  };
+}
+
+async function fetchComments(bookId, itemId, offset, count) {
+  const base = itemId
+    ? `https://fanqienovel.com/reading/ugc/novel_comment/item/v1/?book_id=${encodeURIComponent(bookId)}&item_id=${encodeURIComponent(itemId)}`
+    : `https://fanqienovel.com/reading/ugc/novel_comment/book/v1/?book_id=${encodeURIComponent(bookId)}`;
+  const url = `${base}&count=${count}&offset=${offset}&aid=1967`;
+  const session = loadSession();
+  const headers = { Accept: 'application/json', Referer: `https://fanqienovel.com/page/${bookId}` };
+  if (session.cookie) headers.Cookie = session.cookie;
+  const res = await fq.httpGet(url, { headers });
+  const json = JSON.parse(res.body);
+  if (json.code !== 0 && json.code !== '0') throw new Error(json.message || '评论加载失败');
+  const d = json.data || {};
+  const list = (d.comment || d.comments || []).map(mapComment);
+  return {
+    list,
+    hasMore: Boolean(d.has_more),
+    nextOffset: Number(d.next_offset || offset + list.length),
+    total: Number(d.comment_cnt || 0),
+  };
+}
+
+async function postComment(bookId, itemId, text) {
+  const session = loadSession();
+  if (!session.cookie) throw new Error('请先登录');
+  const body = {
+    book_id: String(bookId),
+    item_id: String(itemId || ''),
+    text: String(text),
+    comment_type: 0,
+  };
+  const res = await fq.httpPost('https://fanqienovel.com/reading/ugc/novel_comment/book/v1/?aid=1967', body, {
+    headers: {
+      Cookie: session.cookie,
+      Referer: itemId ? `https://fanqienovel.com/reader/${itemId}` : `https://fanqienovel.com/page/${bookId}`,
+      Origin: 'https://fanqienovel.com',
+    },
+  });
+  let json = null;
+  try {
+    json = JSON.parse(res.body);
+  } catch (e) {
+    /* ignore */
+  }
+  if (!json) throw new Error('发送失败（接口无响应）');
+  if (json.code !== 0 && json.code !== '0') {
+    throw new Error(json.message || '发送失败');
+  }
+  return true;
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+function send(res, status, body, type) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+  res.writeHead(status, {
+    'Content-Type': type || 'application/json; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+  });
+  res.end(buf);
+}
+
+function sendJson(res, obj, status = 200) {
+  send(res, status, JSON.stringify(obj), 'application/json; charset=utf-8');
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > 4 * 1024 * 1024) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        resolve(data ? JSON.parse(data) : {});
+      } catch (e) {
+        resolve({});
+      }
+    });
+  });
+}
+
+/* ---------------- 搜索 ---------------- */
+
+const WEB_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/**
+ * 番茄「番外 SDK」公开搜索接口（POf-L/Fanqie-novel-Downloader 使用的同款）
+ * 无需签名，返回结构化结果：书名/作者/简介/封面/评分/分类
+ */
+function fixCover(url) {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    if (/bytecdn\.cn$/.test(u.hostname) || /byteimg\.com$/.test(u.hostname)) {
+      u.hostname = 'p3-novel.byteimg.com';
+    }
+    return u.toString();
+  } catch (e) {
+    return url;
+  }
+}
+
+async function sdkSearch(keyword, offset = 0) {
+  const url =
+    'https://api-sinfonlinea.fanqiesdk.com/api/novel/channel/homepage/search/search/v1/' +
+    '?aid=1967&q=' +
+    encodeURIComponent(keyword) +
+    '&offset=' +
+    offset;
+  const res = await fq.httpGet(url, {
+    headers: { 'User-Agent': WEB_UA, Accept: 'application/json', Referer: 'https://fanqienovel.com/' },
+  });
+  if (res.status !== 200 || !res.body) throw new Error('搜索接口无响应');
+  const json = JSON.parse(res.body);
+  if (json.code !== 0) throw new Error(json.message || '搜索失败');
+  const data = json.data || {};
+  const list = (data.ret_data || []).map((it) => ({
+    bookId: String(it.book_id || ''),
+    title: it.title || '未知书名',
+    author: it.author || '佚名',
+    cover: fixCover(it.thumb_url || it.audio_thumb_uri || ''),
+    abstract: it.abstract || '',
+    category: it.category || '',
+    score: it.score || '',
+    status: String(it.creation_status) === '1' ? '已完结' : '连载中',
+  }));
+  return { list, hasMore: Boolean(data.has_more), nextOffset: data.offset || offset + list.length };
+}
+
+async function bingSearch(keyword) {
+  const q = encodeURIComponent(keyword + ' site:fanqienovel.com');
+  const res = await fq.httpGet('https://cn.bing.com/search?q=' + q, {
+    headers: { Accept: 'text/html,application/xhtml+xml', Referer: 'https://cn.bing.com/' },
+  });
+  const html = res.body || '';
+  const ids = [];
+  const re = /https?:\/\/fanqienovel\.com\/page\/(\d{10,25})/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  return ids.slice(0, 12);
+}
+
+async function searchBooks(keyword, offset = 0) {
+  try {
+    return await sdkSearch(keyword, offset);
+  } catch (e) {
+    // 兜底：Bing 站内检索（只在首页搜索时）
+    if (offset > 0) return { list: [], hasMore: false, nextOffset: offset };
+    const ids = await bingSearch(keyword);
+    const list = [];
+    for (const id of ids) {
+      try {
+        const info = await fq.bookInfo(id);
+        if (info && info.title) list.push(info);
+      } catch (err) {
+        /* 忽略单本失败 */
+      }
+    }
+    return { list, hasMore: false, nextOffset: list.length };
+  }
+}
+
+/* ---------------- 榜单（发现页兜底） ---------------- */
+
+let rankCache = { at: 0, books: [] };
+
+async function rankBooks(limit = 12) {
+  if (Date.now() - rankCache.at < 10 * 60 * 1000 && rankCache.books.length) return rankCache.books;
+  const res = await fq.httpGet('https://fanqienovel.com/rank');
+  const ids = [];
+  const re = /\/page\/(\d{10,25})/g;
+  let m;
+  while ((m = re.exec(res.body || ''))) {
+    if (!ids.includes(m[1])) ids.push(m[1]);
+  }
+  const books = [];
+  for (const id of ids.slice(0, limit)) {
+    try {
+      const info = await fq.bookInfo(id);
+      if (info && info.title) books.push(info);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+  rankCache = { at: Date.now(), books };
+  return books;
+}
+
+/* ---------------- 官方 App 接口（Python 引擎） ---------------- */
+
+let engine = null;
+let engineFailed = false;
+
+function getEngine() {
+  if (engineFailed) return null;
+  if (engine) return engine;
+  const python = process.env.FQ_PYTHON || path.join(ROOT, 'python', 'python.exe');
+  const bridge = path.join(ROOT, 'engine', 'bridge.py');
+  if (!fs.existsSync(python) || !fs.existsSync(bridge)) {
+    engineFailed = true;
+    return null;
+  }
+  engine = new Engine({
+    python,
+    bridge,
+    dataDir: path.join(DATA_DIR, 'engine'),
+    onLog: (line) => console.log(line),
+  });
+  engine.start().catch(() => {});
+  return engine;
+}
+
+const chapterCache = new Map();
+
+async function chapterViaEngine(bookId, itemId) {
+  const eng = getEngine();
+  if (!eng) return null;
+  const key = bookId + ':' + itemId;
+  if (chapterCache.has(key)) return chapterCache.get(key);
+  try {
+    const res = await eng.chapter(bookId, itemId);
+    const chapter = {
+      itemId: String(itemId),
+      title: res.title || '',
+      paragraphs: String(res.text || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      locked: false,
+      prevItemId: '',
+      nextItemId: '',
+      bookName: '',
+      source: 'app',
+    };
+    chapterCache.set(key, chapter);
+    if (chapterCache.size > 200) chapterCache.delete(chapterCache.keys().next().value);
+    return chapter;
+  } catch (e) {
+    console.log('[engine] chapter failed: ' + e.message);
+    return null;
+  }
+}
+
+/* ---------------- 漫画（App 接口，需签名） ---------------- */
+
+async function engineSigned(path, params) {
+  const eng = getEngine();
+  if (!eng) throw new Error('引擎不可用');
+  await eng.start();
+  return eng.request('signed', { path, params }, 60000);
+}
+
+function findComicImages(node) {
+  const urls = [];
+  const push = (u) => {
+    if (typeof u === 'string' && /^https?:\/\//.test(u) && !urls.includes(u)) urls.push(u);
+  };
+  const walk = (obj, depth) => {
+    if (!obj || depth > 6) return;
+    if (typeof obj === 'string') {
+      if (obj.trim().startsWith('[') || obj.trim().startsWith('{')) {
+        try { walk(JSON.parse(obj), depth + 1); } catch (e) { push(obj); }
+      } else push(obj);
+      return;
+    }
+    if (Array.isArray(obj)) { obj.forEach((v) => walk(v, depth + 1)); return; }
+    if (typeof obj === 'object') {
+      for (const k of Object.keys(obj)) {
+        if (/image|img|url/i.test(k)) walk(obj[k], depth + 1);
+        else if (typeof obj[k] === 'object') walk(obj[k], depth + 1);
+      }
+    }
+  };
+  walk(node, 0);
+  return urls;
+}
+
+async function comicDetail(bookId) {
+  const r = await engineSigned('/reading/bookapi/comic_tab/comic_detail/v', { book_id: bookId });
+  const cd = (r.data && r.data.data && r.data.data.comic_data) || {};
+  return {
+    bookId: String(cd.book_id || bookId),
+    title: cd.book_name || '漫画',
+    author: cd.author || '',
+    abstract: cd.abstract || '',
+    cover: (function () {
+      const cands = [cd.audio_thumb_uri, cd.thumb_uri, cd.thumb_url, cd.expand_thumb_url];
+      for (const u of cands) {
+        if (u && String(u).indexOf('.heic') < 0) return u;
+      }
+      return cd.thumb_url || cd.thumb_uri || '';
+    })(),
+    chapters: Number(cd.serial_count || 0),
+    firstItem: cd.first_chapter_item_id || '',
+    lastItem: cd.last_chapter_item_id || '',
+  };
+}
+
+async function comicChapter(itemId, bookId) {
+  const r = await engineSigned('/reading/reader/multi_full_image/v', { item_id: itemId, book_id: bookId || '' });
+  const images = findComicImages((r.data && r.data.data) || r.data || {});
+  return { itemId, images };
+}
+
+/* ---------------- 路由 ---------------- */
+
+const server = http.createServer(async (req, res) => {
+  const parsed = url.parse(req.url, true);
+  const pathname = decodeURIComponent(parsed.pathname || '/');
+
+  try {
+    if (pathname === '/api/ping') return sendJson(res, { ok: true });
+
+    if (pathname === '/api/search') {
+      const kw = (parsed.query.kw || '').trim();
+      const offset = Number(parsed.query.offset || 0) || 0;
+      if (!kw) return sendJson(res, { ok: false, error: '请输入书名' }, 400);
+      const result = await searchBooks(kw, offset);
+      return sendJson(res, {
+        ok: true,
+        list: result.list,
+        hasMore: result.hasMore,
+        nextOffset: result.nextOffset,
+      });
+    }
+
+    if (pathname === '/api/rank') {
+      const books = await rankBooks(12);
+      return sendJson(res, { ok: true, list: books });
+    }
+
+    if (pathname === '/api/book') {      const id = (parsed.query.id || '').trim();
+      const info = await fq.bookInfo(id);
+      return sendJson(res, { ok: true, book: info });
+    }
+
+    if (pathname === '/api/toc') {
+      const id = (parsed.query.id || '').trim();
+      const chapters = await fq.bookToc(id);
+      return sendJson(res, { ok: true, chapters });
+    }
+
+    if (pathname === '/api/chapter') {
+      const item = (parsed.query.item || '').trim();
+      const book = (parsed.query.book || '').trim();
+      if (!item) return sendJson(res, { ok: false, error: '缺少章节' }, 400);
+
+      if (book) {
+        const fast = await chapterViaEngine(book, item);
+        if (fast) return sendJson(res, { ok: true, chapter: fast, engine: true });
+      }
+      const chapter = await fq.getChapter(item, DATA_DIR);
+      return sendJson(res, { ok: true, chapter, engine: false });
+    }
+
+    if (pathname === '/api/session') {
+      const s = loadSession();
+      return sendJson(res, { ok: true, loggedIn: Boolean(s.cookie), name: s.name || '', avatar: s.avatar || '' });
+    }
+
+    if (pathname === '/api/login') {
+      const body = await readBody(req);
+      if (!body.cookie) return sendJson(res, { ok: false, error: '缺少登录信息' }, 400);
+      const info = await loginWithCookie(body.cookie);
+      return sendJson(res, { ok: true, name: info.name, avatar: info.avatar });
+    }
+
+    if (pathname === '/api/logout') {
+      saveSession({ cookie: '', name: '', avatar: '' });
+      return sendJson(res, { ok: true });
+    }
+
+    if (pathname === '/api/comments') {
+      const book = (parsed.query.book || '').trim();
+      const item = (parsed.query.item || '').trim();
+      const offset = Number(parsed.query.offset || 0) || 0;
+      const count = Number(parsed.query.count || 20) || 20;
+      if (!book) return sendJson(res, { ok: false, error: '缺少书籍' }, 400);
+      const data = await fetchComments(book, item, offset, count);
+      return sendJson(res, { ok: true, ...data });
+    }
+
+    if (pathname === '/api/comment' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.text || !String(body.text).trim()) {
+        return sendJson(res, { ok: false, error: '评论不能为空' }, 400);
+      }
+      await postComment(body.bookId, body.itemId, String(body.text).trim().slice(0, 500));
+      return sendJson(res, { ok: true });
+    }
+
+    if (pathname === '/api/comic') {
+      const id = (parsed.query.id || '').trim();
+      if (!id) return sendJson(res, { ok: false, error: '缺少漫画 ID' }, 400);
+      const comic = await comicDetail(id);
+      return sendJson(res, { ok: true, comic });
+    }
+
+    if (pathname === '/api/comic/chapter') {
+      const item = (parsed.query.item || '').trim();
+      const book = (parsed.query.book || '').trim();
+      if (!item) return sendJson(res, { ok: false, error: '缺少章节' }, 400);
+      const data = await comicChapter(item, book);
+      return sendJson(res, { ok: true, ...data });
+    }
+
+    if (pathname === '/api/state') {
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        store.save(body);
+        return sendJson(res, { ok: true });
+      }
+      return sendJson(res, { ok: true, state: store.load() });
+    }
+
+    /* 静态文件 */
+    let filePath = pathname === '/' ? '/index.html' : pathname;
+    const abs = path.join(UI_DIR, path.normalize(filePath).replace(/^([/\\])+/, ''));
+    if (!abs.startsWith(UI_DIR)) return send(res, 403, 'Forbidden', 'text/plain');
+    fs.readFile(abs, (err, buf) => {
+      if (err) return send(res, 404, 'Not Found', 'text/plain; charset=utf-8');
+      send(res, 200, buf, MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream');
+    });
+  } catch (e) {
+    sendJson(res, { ok: false, error: e.message || String(e) }, 500);
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log('READY ' + PORT);
+});

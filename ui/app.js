@@ -1,0 +1,1038 @@
+'use strict';
+
+/* ================== 状态 ================== */
+
+const DEFAULTS = {
+  shelf: [],
+  progress: {},
+  settings: { theme: 'dark', fontSize: 20, lineHeight: 1.95, fontFamily: 'serif', ttsRate: 1 },
+};
+
+const state = {
+  view: 'home',
+  book: null,
+  chapters: [],
+  chapter: null,
+  chapterIndex: -1,
+  store: JSON.parse(JSON.stringify(DEFAULTS)),
+  search: { kw: '', list: [], offset: 0, hasMore: false, loading: false },
+  tts: { playing: false, idx: 0 },
+  session: { loggedIn: false, name: '', avatar: '' },
+  comments: { open: false, itemId: '', offset: 0, list: [], hasMore: false, loading: false },
+  cache: new Map(),
+  saveTimer: null,
+  settingsOpen: false,
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+/* ================== 工具 ================== */
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  let json;
+  try {
+    json = await res.json();
+  } catch (e) {
+    throw new Error('服务返回异常');
+  }
+  if (!json.ok) throw new Error(json.error || '请求失败');
+  return json;
+}
+
+function toast(msg, ms = 2000) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+const esc = (s) =>
+  String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+const settings = () => Object.assign({}, DEFAULTS.settings, state.store.settings || {});
+
+function cover(url, cls) {
+  if (!url) return `<div class="${cls} cover-ph">番</div>`;
+  return `<img class="${cls}" src="${esc(url)}" loading="lazy" alt="" onerror="this.outerHTML='<div class=\\'${cls} cover-ph\\'>番</div>'" />`;
+}
+
+function fmtWords(n) {
+  n = Number(n) || 0;
+  return n >= 10000 ? (n / 10000).toFixed(1) + ' 万字' : n ? n + ' 字' : '';
+}
+
+/* ================== 持久化 ================== */
+
+function persist() {
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(() => {
+    api('/api/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state.store),
+    }).catch(() => {});
+  }, 350);
+}
+
+const inShelf = (id) => (state.store.shelf || []).some((b) => String(b.bookId) === String(id));
+
+function addShelf(book, silent) {
+  if (!book || inShelf(book.bookId)) return;
+  state.store.shelf.unshift({
+    bookId: String(book.bookId),
+    title: book.title,
+    author: book.author,
+    cover: book.cover,
+    abstract: book.abstract,
+    addedAt: Date.now(),
+  });
+  persist();
+  renderShelf();
+  refreshStats();
+  if (!silent) toast('已加入书架');
+}
+
+function toggleShelf() {
+  if (!state.book) return;
+  if (inShelf(state.book.bookId)) {
+    state.store.shelf = state.store.shelf.filter((b) => String(b.bookId) !== String(state.book.bookId));
+    persist();
+    renderShelf();
+    refreshStats();
+    $('#btn-add-shelf').textContent = '加入书架';
+    toast('已移出书架');
+  } else {
+    addShelf(state.book);
+    $('#btn-add-shelf').textContent = '已在书架';
+  }
+}
+
+/* ================== 视图 ================== */
+
+function show(view) {
+  state.view = view;
+  $$('.view').forEach((el) => el.classList.add('hidden'));
+  const map = {
+    home: '#view-home',
+    discover: '#view-discover',
+    search: '#view-search',
+    settings: '#view-settings',
+    comic: '#view-comic',
+    book: '#view-book',
+  };
+  if (map[view]) $(map[view]).classList.remove('hidden');
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.nav === view));
+  document.querySelector('.main').scrollTop = 0;
+}
+
+/* ================== 书架 ================== */
+
+function progressOf(bookId) {
+  return (state.store.progress || {})[String(bookId)] || null;
+}
+
+function renderShelf() {
+  const shelf = state.store.shelf || [];
+  const grid = $('#shelf-grid');
+  $('#shelf-empty').classList.toggle('hidden', shelf.length > 0);
+  grid.innerHTML = shelf
+    .map((b) => {
+      const p = progressOf(b.bookId);
+      return `<div class="book-card" data-book="${esc(b.bookId)}">
+        ${cover(b.cover, 'book-cover')}
+        <div class="t">${esc(b.title)}</div>
+        <div class="a">${p && p.itemId ? '读到 ' + esc(p.title || '') : esc(b.author || '')}</div>
+      </div>`;
+    })
+    .join('');
+  renderContinue();
+  refreshStats();
+}
+
+function renderContinue() {
+  const box = $('#continue-card');
+  const shelf = state.store.shelf || [];
+  let target = null;
+  for (const b of shelf) {
+    const p = progressOf(b.bookId);
+    if (p && p.itemId) {
+      if (!target || (p.at || 0) > (target.p.at || 0)) target = { b, p };
+    }
+  }
+  if (!target) {
+    box.classList.add('hidden');
+    return;
+  }
+  const { b, p } = target;
+  box.classList.remove('hidden');
+  box.dataset.book = b.bookId;
+  box.innerHTML = `
+    <div class="continue-bg" style="background-image:url('${esc(b.cover || '')}')"></div>
+    ${cover(b.cover, 'continue-cover')}
+    <div class="continue-info">
+      <div class="kicker">继续阅读</div>
+      <h2>${esc(b.title)}</h2>
+      <p>${esc(p.title || '上次读到')} · ${p.at ? new Date(p.at).toLocaleString('zh-CN', { hour12: false }) : ''}</p>
+    </div>
+    <button class="btn primary continue-go">继续</button>`;
+}
+
+function refreshStats() {
+  $('#stat-books').textContent = (state.store.shelf || []).length;
+  const seen = new Set();
+  for (const p of Object.values(state.store.progress || {})) {
+    if (p && p.chapters) seen.add(p.bookId + ':' + p.chapters);
+  }
+  $('#stat-chapters').textContent = Object.values(state.store.progress || {}).reduce(
+    (n, p) => n + (p.count || 0),
+    0
+  );
+}
+
+/* ================== 发现 ================== */
+
+async function loadRank() {
+  const box = $('#rank-list');
+  box.innerHTML = '<div class="sub">加载中…</div>';
+  try {
+    const data = await api('/api/rank');
+    const list = data.list || [];
+    box.innerHTML = list
+      .map(
+        (b, i) => `<div class="rank-row" data-book="${esc(b.bookId)}">
+          <div class="rank-no">${i + 1}</div>
+          ${cover(b.cover, 'rank-cover')}
+          <div class="rank-info">
+            <b>${esc(b.title)}</b>
+            <p>${esc(b.author)}${b.category ? ' · ' + esc(b.category) : ''}${b.words ? ' · ' + fmtWords(b.words) : ''}</p>
+          </div>
+          ${b.score ? `<div class="rank-score">${esc(b.score)}</div>` : ''}
+        </div>`
+      )
+      .join('');
+  } catch (e) {
+    box.innerHTML = `<div class="sub">榜单加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+/* ================== 搜索 ================== */
+
+async function doSearch(kw, more) {
+  kw = String(kw || '').trim();
+  if (!kw) return;
+  if (!more) {
+    state.search = { kw, list: [], offset: 0, hasMore: false, loading: false };
+    $('#result-list').innerHTML = '';
+    $('#search-meta').textContent = '搜索中…';
+    $('#load-more').classList.add('hidden');
+  }
+  if (state.search.loading) return;
+  state.search.loading = true;
+
+  // 直接粘贴链接 / ID
+  if (!more && (/fanqienovel\.com/.test(kw) || /^\d{15,25}$/.test(kw))) {
+    const m = kw.match(/(\d{15,25})/);
+    if (m) {
+      state.search.loading = false;
+      $('#search-meta').textContent = '';
+      await openBook(m[1]);
+      return;
+    }
+  }
+
+  try {
+    const data = await api(
+      '/api/search?kw=' + encodeURIComponent(kw) + '&offset=' + (more ? state.search.offset : 0)
+    );
+    state.search.list = more ? state.search.list.concat(data.list) : data.list;
+    state.search.offset = data.nextOffset || state.search.list.length;
+    state.search.hasMore = !!data.hasMore;
+    renderResults();
+    $('#search-meta').textContent = state.search.list.length
+      ? `找到 ${state.search.list.length} 本${state.search.hasMore ? '（还有更多）' : ''}`
+      : '没有找到，换个关键词，或粘贴番茄链接 / 书籍 ID';
+    $('#load-more').classList.toggle('hidden', !state.search.hasMore);
+  } catch (e) {
+    $('#search-meta').textContent = '搜索失败：' + e.message;
+  } finally {
+    state.search.loading = false;
+  }
+}
+
+function renderResults() {
+  $('#result-list').innerHTML = state.search.list
+    .map(
+      (b) => `<div class="result-row" data-book="${esc(b.bookId)}">
+        ${cover(b.cover, 'result-cover')}
+        <div class="result-info">
+          <b>${esc(b.title)}</b>
+          <div class="meta">
+            <span>${esc(b.author)}</span>
+            ${b.category ? `<span>${esc(b.category)}</span>` : ''}
+            ${b.status ? `<span>${esc(b.status)}</span>` : ''}
+            ${b.score ? `<span>★ ${esc(b.score)}</span>` : ''}
+          </div>
+          ${b.abstract ? `<div class="abs">${esc(b.abstract)}</div>` : ''}
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+/* ================== 书籍详情 ================== */
+
+async function openBook(bookId) {
+  show('book');
+  $('#book-title').textContent = '加载中…';
+  $('#book-author').textContent = '';
+  $('#book-tags').innerHTML = '';
+  $('#book-abstract').textContent = '';
+  $('#book-hero-bg').style.backgroundImage = '';
+  $('#book-cover').removeAttribute('src');
+  $('#chapter-list').innerHTML = '';
+  $('#chapter-count').textContent = '';
+  state.book = null;
+  state.chapters = [];
+
+  try {
+    const [bookRes, tocRes] = await Promise.all([
+      api('/api/book?id=' + encodeURIComponent(bookId)),
+      api('/api/toc?id=' + encodeURIComponent(bookId)).catch(() => ({ chapters: [] })),
+    ]);
+    const b = bookRes.book;
+    state.book = b;
+    state.chapters = tocRes.chapters || [];
+    renderBook(b);
+  } catch (e) {
+    toast('书籍加载失败：' + e.message);
+  }
+}
+
+function renderBook(b) {
+  $('#book-title').textContent = b.title;
+  $('#book-author').textContent = b.author || '佚名';
+  $('#book-abstract').textContent = b.abstract || '暂无简介';
+  if (b.cover) {
+    $('#book-cover').src = b.cover;
+    $('#book-hero-bg').style.backgroundImage = `url('${b.cover}')`;
+  }
+  const chips = [];
+  if (b.status) chips.push(b.status);
+  if (b.words) chips.push(fmtWords(b.words));
+  if (b.category) chips.push(b.category);
+  if (b.lastChapter) chips.push('最新：' + b.lastChapter);
+  $('#book-tags').innerHTML = chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('');
+  $('#btn-add-shelf').textContent = inShelf(b.bookId) ? '已在书架' : '加入书架';
+  $('#chapter-count').textContent = state.chapters.length ? `共 ${state.chapters.length} 章` : '';
+  $('#chapter-list').innerHTML = state.chapters
+    .slice(0, 12)
+    .map((c, i) => `<div class="cp-item" data-item="${esc(c.itemId)}">${esc(c.title || '第 ' + (i + 1) + ' 章')}</div>`)
+    .join('');
+  $('#btn-all-chapters').classList.toggle('hidden', !state.chapters.length);
+}
+
+/* ================== 阅读器 ================== */
+
+async function openReader(bookId, itemId) {
+  $('#view-reader').classList.remove('hidden');
+  $('#reader-article').innerHTML = '<p class="lead">正在加载正文…</p>';
+  try {
+    if (!state.book || String(state.book.bookId) !== String(bookId)) {
+      const b = await api('/api/book?id=' + encodeURIComponent(bookId));
+      state.book = b.book;
+      state.chapters = (await api('/api/toc?id=' + encodeURIComponent(bookId))).chapters || [];
+    }
+    if (!state.chapters.length) {
+      state.chapters = (await api('/api/toc?id=' + encodeURIComponent(bookId))).chapters || [];
+    }
+    await gotoChapter(itemId);
+  } catch (e) {
+    $('#reader-article').innerHTML = `<p class="lead">加载失败：${esc(e.message)}</p>`;
+  }
+}
+
+function cacheKey(itemId) {
+  return String(itemId);
+}
+
+async function fetchChapter(itemId) {
+  const key = cacheKey(itemId);
+  if (state.cache.has(key)) return state.cache.get(key);
+  const bookId = state.book ? state.book.bookId : '';
+  const data = await api(
+    '/api/chapter?item=' + encodeURIComponent(itemId) + '&book=' + encodeURIComponent(bookId)
+  );
+  state.cache.set(key, data.chapter);
+  if (state.cache.size > 8) state.cache.delete(state.cache.keys().next().value);
+  return data.chapter;
+}
+
+async function gotoChapter(itemId) {
+  if (!itemId) return;
+  stopTts();
+  $('#reader-article').innerHTML = '<p class="lead">正在加载正文…</p>';
+  try {
+    const ch = await fetchChapter(itemId);
+    state.chapter = ch;
+    state.chapterIndex = state.chapters.findIndex((c) => String(c.itemId) === String(ch.itemId));
+    renderChapter(ch);
+  } catch (e) {
+    $('#reader-article').innerHTML = `<p class="lead">这一章加载失败：${esc(e.message)}<br /><br />可以试试上一章 / 下一章，或稍后重试。</p>`;
+  }
+}
+
+function renderChapter(ch) {
+  $('#reader-chapter').textContent = ch.title || '未命名章节';
+  $('#reader-book').textContent = ch.bookName || (state.book && state.book.title) || '';
+  const body = $('#reader-body');
+  const article = $('#reader-article');
+
+  if (ch.locked) {
+    article.innerHTML = '<p class="lead">这一章需要付费或登录后才能阅读。</p>';
+  } else if (ch.paragraphs && ch.paragraphs.length) {
+    article.innerHTML = ch.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('');
+  } else {
+    article.innerHTML = '<p class="lead">本章暂无内容。</p>';
+  }
+  $('#btn-next-at-end').textContent = ch.nextItemId ? '下一章' : '已经是最后一章';
+  // 引擎返回的章节没有 prev/next，用目录推算
+  const idx = state.chapterIndex;
+  if (!ch.nextItemId && idx >= 0 && idx < state.chapters.length - 1) {
+    ch.nextItemId = state.chapters[idx + 1].itemId;
+  }
+  if (!ch.prevItemId && idx > 0) {
+    ch.prevItemId = state.chapters[idx - 1].itemId;
+  }
+  $('#btn-next-at-end').textContent = ch.nextItemId ? '下一章' : '已经是最后一章';
+  $('#btn-prev').disabled = !ch.prevItemId;
+  $('#btn-next').disabled = !ch.nextItemId;
+  body.scrollTop = 0;
+  updatePill();
+  markTocActive();
+  saveProgress();
+}
+
+function updatePill() {
+  const idx = state.chapterIndex;
+  const total = state.chapters.length;
+  $('#pill-num').textContent = idx >= 0 && total ? `${idx + 1} / ${total}` : '';
+  $('#pill-bar').style.width = idx >= 0 && total ? ((idx + 1) / total) * 100 + '%' : '0';
+}
+
+function markTocActive() {
+  const cur = state.chapter && state.chapter.itemId;
+  $$('#toc-list .toc-item').forEach((el) => el.classList.toggle('active', el.dataset.item === cur));
+}
+
+function saveProgress() {
+  if (!state.chapter || !state.book) return;
+  const id = String(state.book.bookId);
+  state.store.progress = state.store.progress || {};
+  const prev = state.store.progress[id] || {};
+  state.store.progress[id] = {
+    itemId: state.chapter.itemId,
+    title: state.chapter.title,
+    scroll: $('#reader-body').scrollTop,
+    at: Date.now(),
+    count: state.chapterIndex >= 0 ? state.chapterIndex + 1 : prev.count || 0,
+  };
+  persist();
+  refreshStats();
+}
+
+function closeReader() {
+  stopTts();
+  saveProgress();
+  $('#view-reader').classList.add('hidden');
+  if (state.book) show('book');
+  else show('home');
+  renderShelf();
+}
+
+async function nextChapter() {
+  if (!state.chapter || !state.chapter.nextItemId) return toast('已经是最后一章');
+  await gotoChapter(state.chapter.nextItemId);
+}
+async function prevChapter() {
+  if (!state.chapter || !state.chapter.prevItemId) return toast('已经是第一章');
+  await gotoChapter(state.chapter.prevItemId);
+}
+
+/* ================== 目录 / 设置抽屉 ================== */
+
+function renderToc(filter) {
+  const kw = String(filter || '').trim();
+  const cur = state.chapter && state.chapter.itemId;
+  $('#toc-list').innerHTML = state.chapters
+    .filter((c) => !kw || (c.title || '').includes(kw))
+    .map(
+      (c, i) =>
+        `<div class="toc-item ${c.itemId === cur ? 'active' : ''}" data-item="${esc(c.itemId)}">${esc(
+          c.title || '第 ' + (i + 1) + ' 章'
+        )}</div>`
+    )
+    .join('');
+  const active = $('#toc-list .toc-item.active');
+  if (active) active.scrollIntoView({ block: 'center' });
+}
+
+function openToc() {
+  if (!state.chapters.length) return toast('目录为空');
+  renderToc('');
+  $('#toc-drawer').classList.remove('hidden');
+}
+
+/* ================== 朗读 ================== */
+
+const ttsBridge = () => (window.chrome && window.chrome.webview ? window.chrome.webview : null);
+
+function stopTts() {
+  state.tts.playing = false;
+  const br = ttsBridge();
+  if (br) {
+    try {
+      br.postMessage('stop');
+    } catch (e) {}
+  }
+  if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  $$('.reader-article p.tts-on').forEach((p) => p.classList.remove('tts-on'));
+  $('#btn-tts').textContent = '♪';
+}
+
+function speakCurrent() {
+  if (!state.tts.playing) return;
+  const paras = $$('#reader-article p');
+  const i = state.tts.idx;
+  if (i >= paras.length) {
+    stopTts();
+    return toast('本章读完了');
+  }
+  const p = paras[i];
+  $$('.reader-article p.tts-on').forEach((el) => el.classList.remove('tts-on'));
+  p.classList.add('tts-on');
+  p.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const text = (p.textContent || '').trim();
+  if (!text) {
+    state.tts.idx++;
+    return speakCurrent();
+  }
+  const br = ttsBridge();
+  if (br) {
+    br.postMessage('speak|' + text);
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-CN';
+  u.rate = Number(settings().ttsRate) || 1;
+  u.onend = () => {
+    if (!state.tts.playing) return;
+    state.tts.idx++;
+    speakCurrent();
+  };
+  u.onerror = () => {
+    if (!state.tts.playing) return;
+    state.tts.idx++;
+    speakCurrent();
+  };
+  speechSynthesis.speak(u);
+}
+
+window.__onTtsDone = function () {
+  if (!state.tts.playing) return;
+  state.tts.idx++;
+  speakCurrent();
+};
+
+function toggleTts() {
+  if (!ttsBridge() && typeof speechSynthesis === 'undefined') return toast('当前环境不支持朗读');
+  if (state.tts.playing) return stopTts();
+  const top = $('#reader-body').scrollTop;
+  const paras = $$('#reader-article p');
+  let start = paras.findIndex((p) => p.offsetTop - 80 >= top);
+  if (start < 0) start = 0;
+  state.tts.playing = true;
+  state.tts.idx = start;
+  $('#btn-tts').textContent = '■';
+  speakCurrent();
+}
+
+/* ================== 设置 ================== */
+
+function applySettings() {
+  const s = settings();
+  document.body.className = 'theme-' + s.theme;
+  const article = $('#reader-article');
+  if (article) {
+    article.style.setProperty('--r-size', s.fontSize + 'px');
+    article.style.setProperty('--r-line', s.lineHeight);
+    article.style.setProperty(
+      '--r-font',
+      s.fontFamily === 'sans'
+        ? '"Microsoft YaHei", "PingFang SC", sans-serif'
+        : '"Songti SC", "SimSun", "Source Han Serif SC", serif'
+    );
+  }
+  $$('.theme-card').forEach((el) => el.classList.toggle('active', el.dataset.theme === s.theme));
+  $$('#font-family button, #r-font-family button').forEach((el) =>
+    el.classList.toggle('active', el.dataset.family === s.fontFamily)
+  );
+  $('#font-value').textContent = s.fontSize;
+  $('#r-font-value').textContent = s.fontSize;
+  $('#line-height').value = s.lineHeight;
+  $('#r-line-height').value = s.lineHeight;
+  $('#line-value').textContent = Number(s.lineHeight).toFixed(1);
+  $('#r-line-value').textContent = Number(s.lineHeight).toFixed(1);
+  $('#tts-rate').value = s.ttsRate;
+  $('#tts-rate-value').textContent = Number(s.ttsRate).toFixed(1) + '×';
+}
+
+function changeSetting(key, value) {
+  state.store.settings = Object.assign({}, settings(), { [key]: value });
+  applySettings();
+  persist();
+}
+
+/* ================== 登录 & 评论 ================== */
+
+function bridge() {
+  return window.chrome && window.chrome.webview ? window.chrome.webview : null;
+}
+
+async function loadSession() {
+  try {
+    const data = await api('/api/session');
+    state.session = { loggedIn: !!data.loggedIn, name: data.name || '', avatar: data.avatar || '' };
+  } catch (e) {
+    state.session = { loggedIn: false, name: '', avatar: '' };
+  }
+  renderSession();
+}
+
+function renderSession() {
+  const s = state.session;
+  const nameEl = $('#user-name');
+  const avatarEl = $('#user-avatar');
+  const btn = $('#btn-login');
+  if (!nameEl) return;
+  if (s.loggedIn) {
+    nameEl.textContent = s.name || '已登录';
+    if (s.avatar) {
+      avatarEl.textContent = '';
+      avatarEl.style.backgroundImage = `url('${s.avatar}')`;
+    } else {
+      avatarEl.style.backgroundImage = '';
+      avatarEl.textContent = (s.name || '番').slice(0, 1);
+    }
+    btn.textContent = '退出';
+  } else {
+    nameEl.textContent = '未登录';
+    avatarEl.style.backgroundImage = '';
+    avatarEl.textContent = '番';
+    btn.textContent = '登录';
+  }
+  updateComposeHint();
+}
+
+function onLoginClick() {
+  if (state.session.loggedIn) {
+    api('/api/logout', { method: 'POST' }).then(() => {
+      state.session = { loggedIn: false, name: '', avatar: '' };
+      renderSession();
+      toast('已退出登录');
+    });
+    return;
+  }
+  const b = bridge();
+  if (!b) {
+    toast('登录需要在桌面客户端里进行');
+    return;
+  }
+  b.postMessage('login');
+  toast('请在弹出的窗口里登录番茄账号');
+}
+
+window.__onLogin = async function () {
+  await loadSession();
+  if (state.session.loggedIn) {
+    toast('登录成功：' + (state.session.name || '已登录'));
+    if (state.comments.open) loadComments(true);
+  }
+};
+
+async function openComments(itemId) {
+  if (!state.book) return toast('先打开一本书');
+  state.comments = { open: true, itemId: itemId || '', offset: 0, list: [], hasMore: false, loading: false };
+  $('#comments-title').textContent = itemId ? '本章评论' : '书籍评论';
+  $('#comment-list').innerHTML = '<div class="comment-empty">加载中…</div>';
+  $('#comment-drawer').classList.remove('hidden');
+  updateComposeHint();
+  await loadComments(true);
+}
+
+function updateComposeHint() {
+  const hint = $('#compose-hint');
+  if (!hint) return;
+  hint.textContent = state.session.loggedIn ? '' : '登录后可以发表评论';
+  $('#comment-send').disabled = !state.session.loggedIn;
+}
+
+async function loadComments(reset) {
+  const c = state.comments;
+  if (!c || !c.open || c.loading) return;
+  c.loading = true;
+  if (reset) {
+    c.offset = 0;
+    c.list = [];
+  }
+  try {
+    const data = await api(
+      '/api/comments?book=' +
+        encodeURIComponent(state.book.bookId) +
+        '&item=' +
+        encodeURIComponent(c.itemId || '') +
+        '&offset=' +
+        c.offset
+    );
+    c.list = c.list.concat(data.list || []);
+    c.offset = data.nextOffset || c.list.length;
+    c.hasMore = !!data.hasMore;
+    renderComments();
+  } catch (e) {
+    $('#comment-list').innerHTML = `<div class="comment-empty">${esc(e.message)}</div>`;
+  } finally {
+    c.loading = false;
+  }
+}
+
+function renderComments() {
+  const c = state.comments;
+  const box = $('#comment-list');
+  if (!c.list.length) {
+    box.innerHTML = '<div class="comment-empty">还没有评论，来抢沙发</div>';
+    return;
+  }
+  const items = c.list
+    .map((it) => {
+      const avatar = it.avatar
+        ? `<div class="comment-avatar" style="background-image:url('${esc(it.avatar)}')"></div>`
+        : `<div class="comment-avatar">${esc((it.user || '书').slice(0, 1))}</div>`;
+      const replies = (it.replyList || [])
+        .map((r) => `<div class="comment-reply"><b>${esc(r.user)}：</b>${esc(r.text)}</div>`)
+        .join('');
+      const time = it.time ? new Date(it.time * 1000).toLocaleDateString('zh-CN') : '';
+      return `<div class="comment-item">
+        ${avatar}
+        <div class="comment-body">
+          <div class="comment-meta">
+            <span>${esc(it.user)}</span>
+            ${it.isAuthor ? '<span class="comment-author">作者</span>' : ''}
+            <span>${esc(time)}</span>
+          </div>
+          <div class="comment-text">${esc(it.text)}</div>
+          <div class="comment-stats"><span>👍 ${it.likes}</span><span>💬 ${it.replies}</span></div>
+          ${replies}
+        </div>
+      </div>`;
+    })
+    .join('');
+  box.innerHTML = items + (c.hasMore ? '<div class="comment-empty"><button class="btn ghost" id="comments-more">加载更多</button></div>' : '');
+}
+
+async function sendComment() {
+  if (!state.session.loggedIn) return toast('请先登录');
+  const text = $('#comment-text').value.trim();
+  if (!text) return toast('说点什么吧');
+  const btn = $('#comment-send');
+  btn.disabled = true;
+  try {
+    await api('/api/comment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId: state.book.bookId, itemId: state.comments.itemId || '', text }),
+    });
+    $('#comment-text').value = '';
+    toast('评论已发布');
+    await loadComments(true);
+  } catch (e) {
+    toast('发布失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+
+/* ================== 漫画 ================== */
+
+async function openComic(raw) {
+  const m = String(raw || '').match(/(\d{8,25})/);
+  if (!m) return toast('没识别出漫画 ID');
+  const id = m[1];
+  const box = document.querySelector('#comic-detail');
+  const pages = document.querySelector('#comic-pages');
+  pages.innerHTML = '';
+  box.innerHTML = '<div class="comic-hint">加载中…</div>';
+  state.pendingComic = null;
+  try {
+    const data = await api('/api/comic?id=' + id);
+    const c = data.comic;
+    state.comic = c;
+    let chapters = [];
+    try {
+      const toc = await api('/api/toc?id=' + c.bookId);
+      chapters = toc.chapters || [];
+    } catch (e) { /* 忽略 */ }
+    state.comicChapters = chapters;
+
+    const coverUrl = c.cover ? esc(c.cover) : '';
+    let html = '<div class="comic-hero">' +
+      (coverUrl ? '<img src="' + coverUrl + '" alt="" onerror="this.style.display=\'none\'" />' : '') +
+      '<div class="info"><h2>' + esc(c.title) + '</h2>' +
+      '<div class="meta">' + esc(c.author) + (chapters.length ? ' · 共 ' + chapters.length + ' 话' : '') + '</div>' +
+      '<p>' + esc(c.abstract || '暂无简介') + '</p></div></div>';
+
+    if (chapters.length) {
+      html += '<div class="comic-chapters">' + chapters.slice(0, 60).map(function (ch, i) {
+        return '<button class="chip-comic" data-item="' + esc(ch.itemId) + '">' + esc(ch.title || ('第 ' + (i + 1) + ' 话')) + '</button>';
+      }).join('') + '</div>';
+    }
+    box.innerHTML = html;
+
+    pages.innerHTML = chapters.length ? '<div class="comic-hint">点上面的章节开始阅读（会在独立窗口里打开官方阅读器）</div>' : '<div class="comic-hint">这部漫画没有可读章节</div>';
+  } catch (e) {
+    box.innerHTML = '<div class="comic-hint">' + esc(e.message) + '</div>';
+  }
+}
+
+function loadComicChapter(bookId, itemId) {
+  const b = bridge();
+  if (!b) {
+    toast('漫画需要在桌面客户端里打开');
+    return;
+  }
+  b.postMessage('opencomic|' + itemId);
+  toast('已在新窗口打开这一话');
+}
+
+window.__onComic = function (itemId, urls) {
+  if (state.pendingComic !== itemId) return;
+  state.pendingComic = null;
+  clearTimeout(state.comicTimer);
+  const pages = document.querySelector('#comic-pages');
+  const list = (urls || []).map(function (u) { return String(u).replace(/^http:/, 'https:'); })
+    .filter(function (u) { return /novel-pic/.test(u) && !/tplv-resize/.test(u); });
+  if (!list.length) {
+    pages.innerHTML = '<div class="comic-hint">这一话没有取到图片（可能需要在客户端登录后看）</div>';
+    return;
+  }
+  pages.innerHTML = list.map(function (u) { return '<img src="' + esc(u) + '" loading="lazy" alt="" />'; }).join('');
+};
+
+/* ================== 事件 ================== */
+
+function bind() {
+  // 导航
+  $$('.nav-item').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const v = btn.dataset.nav;
+      show(v);
+      if (v === 'discover' && !$('#rank-list').children.length) loadRank();
+      if (v === 'search') setTimeout(() => $('#search-input').focus(), 30);
+    })
+  );
+
+  $('#brand').addEventListener('click', () => show('home'));
+  $('#btn-go-search').addEventListener('click', () => {
+    show('search');
+    $('#search-input').focus();
+  });
+
+  // 书架 / 榜单 / 搜索结果 点击
+  document.body.addEventListener('click', (e) => {
+    const comicCh = e.target.closest('.chip-comic');
+    if (comicCh) return loadComicChapter(state.comic && state.comic.bookId, comicCh.dataset.item);
+    const shelfCard = e.target.closest('.book-card');
+    if (shelfCard) return openBook(shelfCard.dataset.book);
+    const cont = e.target.closest('#continue-card');
+    if (cont) {
+      const b = (state.store.shelf || []).find((x) => String(x.bookId) === String(cont.dataset.book));
+      const p = progressOf(cont.dataset.book);
+      if (b) return openReader(b.bookId, (p && p.itemId) || null);
+    }
+    const row = e.target.closest('.rank-row, .result-row');
+    if (row) return openBook(row.dataset.book);
+    const cp = e.target.closest('.cp-item');
+    if (cp) return openReader(state.book.bookId, cp.dataset.item);
+  });
+
+  // 搜索
+  $('#search-btn').addEventListener('click', () => doSearch($('#search-input').value));
+  $('#search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doSearch(e.target.value);
+  });
+  $('#btn-more').addEventListener('click', () => doSearch(state.search.kw, true));
+  $('#comic-btn').addEventListener('click', () => openComic($('#comic-input').value));
+  $('#comic-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') openComic(e.target.value); });
+
+  // 导入
+  $('#btn-import').addEventListener('click', () => {
+    $('#import-modal').classList.remove('hidden');
+    $('#import-input').value = '';
+    $('#import-input').focus();
+  });
+  $('#import-cancel').addEventListener('click', () => $('#import-modal').classList.add('hidden'));
+  $('#import-ok').addEventListener('click', () => {
+    const v = $('#import-input').value.trim();
+    const m = v.match(/(\d{15,25})/);
+    if (!m) return toast('没识别出书籍 ID');
+    $('#import-modal').classList.add('hidden');
+    openBook(m[1]);
+  });
+  $('#import-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('#import-ok').click();
+    if (e.key === 'Escape') $('#import-modal').classList.add('hidden');
+  });
+
+  // 详情页
+  $('#book-back').addEventListener('click', () => show('home'));
+  $('#btn-add-shelf').addEventListener('click', toggleShelf);
+  $('#btn-read').addEventListener('click', () => {
+    if (!state.book) return;
+    addShelf(state.book, true);
+    const p = progressOf(state.book.bookId);
+    const item = (p && p.itemId) || (state.chapters[0] && state.chapters[0].itemId);
+    if (!item) return toast('目录为空');
+    openReader(state.book.bookId, item);
+  });
+  $('#btn-all-chapters').addEventListener('click', () => {
+    if (!state.chapters.length) return;
+    $('#toc-filter').value = '';
+    openToc();
+  });
+
+  // 阅读器
+  $('#reader-back').addEventListener('click', closeReader);
+  $('#btn-prev').addEventListener('click', prevChapter);
+  $('#btn-next').addEventListener('click', nextChapter);
+  $('#btn-next-at-end').addEventListener('click', nextChapter);
+  $('#btn-login').addEventListener('click', onLoginClick);
+  $('#btn-comments').addEventListener('click', () => openComments(state.chapter ? state.chapter.itemId : ''));
+  $('#btn-book-comments').addEventListener('click', () => openComments(''));
+  $('#comments-close').addEventListener('click', () => {
+    state.comments.open = false;
+    $('#comment-drawer').classList.add('hidden');
+  });
+  $('#comment-send').addEventListener('click', sendComment);
+  document.body.addEventListener('click', (e) => {
+    if (e.target.id === 'comments-more') loadComments(false);
+  });
+
+  $('#btn-tts').addEventListener('click', toggleTts);
+  $('#btn-toc').addEventListener('click', openToc);
+  $('#toc-close').addEventListener('click', () => $('#toc-drawer').classList.add('hidden'));
+  $('#toc-filter').addEventListener('input', (e) => renderToc(e.target.value));
+  $('#toc-list').addEventListener('click', (e) => {
+    const item = e.target.closest('.toc-item');
+    if (!item) return;
+    $('#toc-drawer').classList.add('hidden');
+    gotoChapter(item.dataset.item);
+  });
+
+  $('#btn-reader-settings').addEventListener('click', () => $('#reader-settings').classList.remove('hidden'));
+  $('#rs-close').addEventListener('click', () => $('#reader-settings').classList.add('hidden'));
+
+  // 设置项
+  document.body.addEventListener('click', (e) => {
+    const themeBtn = e.target.closest('.theme-card');
+    if (themeBtn) changeSetting('theme', themeBtn.dataset.theme);
+    const famBtn = e.target.closest('#font-family button, #r-font-family button');
+    if (famBtn) changeSetting('fontFamily', famBtn.dataset.family);
+  });
+  const bindStepper = (minus, plus, delta) => {
+    if ($(minus)) $(minus).addEventListener('click', () => changeSetting('fontSize', Math.min(30, Math.max(14, settings().fontSize + delta))));
+    if ($(plus)) $(plus).addEventListener('click', () => changeSetting('fontSize', Math.min(30, Math.max(14, settings().fontSize + delta))));
+  };
+  bindStepper('#font-minus', '#font-plus', -1);
+  bindStepper('#r-font-minus', '#r-font-plus', 1);
+  $('#line-height').addEventListener('input', (e) => changeSetting('lineHeight', Number(e.target.value)));
+  $('#r-line-height').addEventListener('input', (e) => changeSetting('lineHeight', Number(e.target.value)));
+  $('#tts-rate').addEventListener('input', (e) => changeSetting('ttsRate', Number(e.target.value)));
+
+  // 阅读滚动：工具栏收起 + 保存进度
+  let st = null;
+  $('#reader-body').addEventListener('scroll', () => {
+    const y = $('#reader-body').scrollTop;
+    $('#reader-head').classList.toggle('hide', y > 60);
+    clearTimeout(st);
+    st = setTimeout(saveProgress, 700);
+  });
+
+  // 点击正文切换工具栏
+  $('#reader-body').addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    $('#reader-head').classList.toggle('hide');
+  });
+
+  // 快捷键
+  document.addEventListener('keydown', (e) => {
+    if ($('#view-reader').classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      if (!$('#toc-drawer').classList.contains('hidden')) return $('#toc-drawer').classList.add('hidden');
+      if (!$('#reader-settings').classList.contains('hidden')) return $('#reader-settings').classList.add('hidden');
+      return closeReader();
+    }
+    if (e.key === 'ArrowLeft') prevChapter();
+    if (e.key === 'ArrowRight') nextChapter();
+    if (e.key === ' ') {
+      e.preventDefault();
+      const body = $('#reader-body');
+      body.scrollBy({ top: body.clientHeight * 0.85, behavior: 'smooth' });
+    }
+  });
+}
+
+/* ================== 启动 ================== */
+
+async function init() {
+  bind();
+  try {
+    const data = await api('/api/state');
+    state.store = Object.assign(JSON.parse(JSON.stringify(DEFAULTS)), data.state || {});
+  } catch (e) {
+    /* 用默认值 */
+  }
+  applySettings();
+  await loadSession();
+  renderShelf();
+  show('home');
+
+  const params = new URLSearchParams(location.search);
+  const q = params.get('q');
+  const comicParam = params.get('comic');
+  if (comicParam) { show('comic'); setTimeout(() => openComic(comicParam), 300); }
+  const bookId = params.get('book');
+  if (q) {
+    show('search');
+    $('#search-input').value = q;
+    doSearch(q);
+  }
+  if (bookId) {
+    await openBook(bookId);
+    if (params.get('read') === '1') {
+      const p = progressOf(bookId);
+      const item = params.get('item') || (p && p.itemId) || (state.chapters[0] && state.chapters[0].itemId);
+      if (item) await openReader(bookId, item);
+    }
+    if (params.get('comments') === '1') {
+      await openComments(params.get('item') || '');
+    }
+  }
+}
+
+init();

@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>番茄阅读器</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="theme-dark">
+  <div class="app" id="app">
+    <!-- 侧边栏 -->
+    <aside class="sidebar">
+      <div class="brand" id="brand">
+        <div class="brand-mark">番</div>
+        <div class="brand-text">
+          <b>番茄阅读器</b>
+          <span>Fanqie Reader</span>
+        </div>
+      </div>
+
+      <button class="nav-item active" data-nav="home">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Zm10-1.5h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14V4Z"/></svg>
+        <span>书架</span>
+      </button>
+      <button class="nav-item" data-nav="discover">
+        <svg viewBox="0 0 24 24"><path d="m12 2 2.4 6.9L21 11l-6.6 2.1L12 20l-2.4-6.9L3 11l6.6-2.1L12 2Z"/></svg>
+        <span>发现</span>
+      </button>
+      <button class="nav-item" data-nav="comic">
+        <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4V4Zm9 0h7v4h-7V4ZM4 13h7v7H4v-7Zm9-3h7v10h-7V10Z"/></svg>
+        <span>漫画</span>
+      </button>
+      <button class="nav-item" data-nav="search">
+        <svg viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 1 0 4.6 13.4l4.2 4.2 1.4-1.4-4.2-4.2A7.5 7.5 0 0 0 10.5 3Zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Z"/></svg>
+        <span>搜索</span>
+      </button>
+      <button class="nav-item" data-nav="settings">
+        <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.4 4c0 .4 0 .8-.1 1.2l2 1.6-1.9 3.3-2.4-1a8 8 0 0 1-2 1.2l-.4 2.6h-3.8l-.4-2.6a8 8 0 0 1-2-1.2l-2.4 1L4.6 15l2-1.6a8.5 8.5 0 0 1 0-2.4l-2-1.6L6.5 6l2.4 1a8 8 0 0 1 2-1.2l.4-2.6h3.8l.4 2.6a8 8 0 0 1 2 1.2l2.4-1 1.9 3.3-2 1.6c.1.4.1.8.1 1.2Z"/></svg>
+        <span>设置</span>
+      </button>
+
+      <div class="user-row" id="user-row">
+        <div class="user-avatar" id="user-avatar">番</div>
+        <div class="user-name" id="user-name">未登录</div>
+        <button class="mini-btn" id="btn-login">登录</button>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="stat"><b id="stat-books">0</b><span>本藏书</span></div>
+        <div class="stat"><b id="stat-chapters">0</b><span>章已读</span></div>
+      </div>
+    </aside>
+
+    <!-- 主区域 -->
+    <main class="main">
+      <!-- 书架 -->
+      <section class="view" id="view-home">
+        <header class="view-head">
+          <div>
+            <h1>书架</h1>
+            <p class="sub" id="home-sub">在电脑上，安静地看番茄</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="btn-import">粘贴链接 / ID</button>
+          </div>
+        </header>
+
+        <div id="continue-card" class="continue hidden"></div>
+
+        <div class="grid" id="shelf-grid"></div>
+        <div class="empty" id="shelf-empty">
+          <div class="empty-mark">◍</div>
+          <h3>书架是空的</h3>
+          <p>去「发现」看看热榜，或者搜索一本喜欢的书</p>
+          <button class="btn primary" id="btn-go-search">去搜索</button>
+        </div>
+      </section>
+
+      <!-- 发现 -->
+      <section class="view hidden" id="view-discover">
+        <header class="view-head">
+          <div>
+            <h1>发现</h1>
+            <p class="sub">番茄小说官网热榜，实时更新</p>
+          </div>
+          <button class="btn ghost" id="btn-refresh-rank">刷新</button>
+        </header>
+        <div class="rank-list" id="rank-list"></div>
+      </section>
+
+      <!-- 搜索 -->
+      <section class="view hidden" id="view-search">
+        <header class="view-head">
+          <div>
+            <h1>搜索</h1>
+            <p class="sub">书名、作者，也可以直接粘贴番茄链接或书籍 ID</p>
+          </div>
+        </header>
+        <div class="search-bar">
+          <input id="search-input" type="text" placeholder="输入书名 / 作者 / 链接 / 书籍 ID" autocomplete="off" spellcheck="false" />
+          <button class="btn primary" id="search-btn">搜索</button>
+        </div>
+        <div class="search-meta" id="search-meta"></div>
+        <div class="result-list" id="result-list"></div>
+        <div class="load-more hidden" id="load-more"><button class="btn ghost" id="btn-more">加载更多</button></div>
+      </section>
+
+      <!-- 漫画 -->
+      <section class="view hidden" id="view-comic">
+        <header class="view-head">
+          <div>
+            <h1>漫画</h1>
+            <p class="sub">粘贴番茄漫画的分享链接或 ID（App 内分享 → 复制链接）</p>
+          </div>
+        </header>
+        <div class="search-bar">
+          <input id="comic-input" type="text" placeholder="https://fanqienovel.com/... 或 漫画 ID" autocomplete="off" />
+          <button class="btn primary" id="comic-btn">打开</button>
+        </div>
+        <div id="comic-detail" class="comic-detail"></div>
+        <div id="comic-pages" class="comic-pages"></div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="view hidden" id="view-settings">
+        <header class="view-head">
+          <div>
+            <h1>设置</h1>
+            <p class="sub">偏好会保存在本机</p>
+          </div>
+        </header>
+
+        <div class="setting-block">
+          <h3>外观</h3>
+          <div class="theme-grid" id="theme-grid">
+            <button class="theme-card" data-theme="dark"><span class="swatch dark"></span><b>深夜</b></button>
+            <button class="theme-card" data-theme="paper"><span class="swatch paper"></span><b>纸白</b></button>
+            <button class="theme-card" data-theme="sepia"><span class="swatch sepia"></span><b>羊皮</b></button>
+            <button class="theme-card" data-theme="green"><span class="swatch green"></span><b>护眼</b></button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <h3>阅读</h3>
+          <div class="row">
+            <label>正文字号</label>
+            <div class="stepper">
+              <button id="font-minus">−</button>
+              <span id="font-value">19</span>
+              <button id="font-plus">+</button>
+            </div>
+          </div>
+          <div class="row">
+            <label>行距</label>
+            <input id="line-height" type="range" min="1.4" max="2.4" step="0.1" />
+            <span class="range-val" id="line-value">1.9</span>
+          </div>
+          <div class="row">
+            <label>正文字体</label>
+            <div class="seg" id="font-family">
+              <button data-family="serif">宋体</button>
+              <button data-family="sans">黑体</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <h3>朗读</h3>
+          <div class="row">
+            <label>语速</label>
+            <input id="tts-rate" type="range" min="0.6" max="1.6" step="0.1" />
+            <span class="range-val" id="tts-rate-value">1.0×</span>
+          </div>
+          <p class="hint">使用 Windows 自带中文语音（如 Microsoft Huihui），在「系统设置 → 时间和语言 → 语音」可添加更多。</p>
+        </div>
+
+        <div class="setting-block">
+          <h3>关于</h3>
+          <p class="hint">番茄阅读器 1.0 · 个人自用工具，正文来自番茄小说官网，请支持正版。<br />数据目录：程序目录下的 <code>data</code>。</p>
+        </div>
+      </section>
+
+      <!-- 书籍详情 -->
+      <section class="view hidden" id="view-book">
+        <button class="back" id="book-back">← 返回</button>
+        <div class="book-hero">
+          <div class="book-hero-bg" id="book-hero-bg"></div>
+          <img class="book-hero-cover" id="book-cover" alt="" />
+          <div class="book-hero-info">
+            <h1 id="book-title">加载中…</h1>
+            <div class="book-hero-author" id="book-author"></div>
+            <div class="chips" id="book-tags"></div>
+            <p class="book-abstract" id="book-abstract"></p>
+            <div class="book-hero-actions">
+              <button class="btn primary" id="btn-read">开始阅读</button>
+              <button class="btn" id="btn-add-shelf">加入书架</button>
+              <button class="btn" id="btn-book-comments">评论</button>
+            </div>
+          </div>
+        </div>
+        <div class="chapter-preview">
+          <div class="cp-head">
+            <h3>目录</h3>
+            <span class="sub" id="chapter-count"></span>
+            <button class="btn ghost" id="btn-all-chapters">全部章节</button>
+          </div>
+          <div class="cp-list" id="chapter-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 阅读器（全屏覆盖） -->
+    <section class="reader hidden" id="view-reader">
+      <header class="reader-head" id="reader-head">
+        <button class="icon" id="reader-back" title="返回">←</button>
+        <div class="reader-head-title">
+          <b id="reader-chapter">第 1 章</b>
+          <span id="reader-book"></span>
+        </div>
+        <div class="reader-head-tools">
+          <button class="icon" id="btn-comments" title="评论">💬</button>
+          <button class="icon" id="btn-tts" title="朗读">♪</button>
+          <button class="icon" id="btn-toc" title="目录">☰</button>
+          <button class="icon" id="btn-reader-settings" title="阅读设置">Aa</button>
+        </div>
+      </header>
+
+      <div class="reader-body" id="reader-body">
+        <article class="reader-article" id="reader-article"></article>
+        <div class="reader-foot" id="reader-foot">
+          <button class="btn ghost" id="btn-next-at-end">下一章</button>
+        </div>
+      </div>
+
+      <div class="reader-pill" id="reader-pill">
+        <button class="pill-btn" id="btn-prev">上一章</button>
+        <div class="pill-progress"><i id="pill-bar"></i></div>
+        <span class="pill-num" id="pill-num">1 / 1</span>
+        <button class="pill-btn" id="btn-next">下一章</button>
+      </div>
+
+      <!-- 目录抽屉 -->
+      <div class="drawer right hidden" id="toc-drawer">
+        <div class="drawer-head">
+          <b>目录</b>
+          <button class="icon" id="toc-close">✕</button>
+        </div>
+        <input class="drawer-filter" id="toc-filter" placeholder="搜索章节" />
+        <div class="toc-list" id="toc-list"></div>
+      </div>
+
+      <!-- 阅读设置 -->
+      <div class="drawer right hidden" id="reader-settings">
+        <div class="drawer-head">
+          <b>阅读设置</b>
+          <button class="icon" id="rs-close">✕</button>
+        </div>
+        <div class="drawer-body">
+          <div class="setting-block">
+            <h3>主题</h3>
+            <div class="theme-grid" id="theme-grid-reader">
+              <button class="theme-card" data-theme="dark"><span class="swatch dark"></span><b>深夜</b></button>
+              <button class="theme-card" data-theme="paper"><span class="swatch paper"></span><b>纸白</b></button>
+              <button class="theme-card" data-theme="sepia"><span class="swatch sepia"></span><b>羊皮</b></button>
+              <button class="theme-card" data-theme="green"><span class="swatch green"></span><b>护眼</b></button>
+            </div>
+          </div>
+          <div class="setting-block">
+            <div class="row"><label>字号</label>
+              <div class="stepper"><button id="r-font-minus">−</button><span id="r-font-value">19</span><button id="r-font-plus">+</button></div>
+            </div>
+            <div class="row"><label>行距</label><input id="r-line-height" type="range" min="1.4" max="2.4" step="0.1" /><span class="range-val" id="r-line-value">1.9</span></div>
+            <div class="row"><label>字体</label>
+              <div class="seg" id="r-font-family"><button data-family="serif">宋体</button><button data-family="sans">黑体</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast hidden" id="toast"></div>
+    </section>
+  </div>
+
+      <!-- 评论 -->
+      <div class="drawer right hidden" id="comment-drawer">
+        <div class="drawer-head">
+          <b id="comments-title">评论</b>
+          <button class="icon" id="comments-close">✕</button>
+        </div>
+        <div class="comment-list" id="comment-list"></div>
+        <div class="comment-compose">
+          <textarea id="comment-text" placeholder="说点什么…" maxlength="500"></textarea>
+          <div class="compose-bar">
+            <span class="sub" id="compose-hint"></span>
+            <button class="btn primary" id="comment-send">发表</button>
+          </div>
+        </div>
+      </div>
+
+
+  <!-- 粘贴链接弹窗 -->
+  <div class="modal hidden" id="import-modal">
+    <div class="modal-box">
+      <h3>粘贴番茄小说链接或书籍 ID</h3>
+      <input id="import-input" placeholder="https://fanqienovel.com/page/7143038691944959011 或 7143038691944959011" />
+      <div class="modal-actions">
+        <button class="btn ghost" id="import-cancel">取消</button>
+        <button class="btn primary" id="import-ok">打开</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
