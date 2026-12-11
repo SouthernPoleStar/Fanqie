@@ -1,0 +1,6 @@
+# 语言统计：排除第三方 / 生成文件，避免仓库语言占比失真
+engine/fanqie_all.py linguist-vendored
+engine/bridge.py linguist-vendored
+resources/glyphmap.json linguist-generated linguist-detectable=false
+tools/build-map.js linguist-generated
+*.manifest linguist-detectable=false
