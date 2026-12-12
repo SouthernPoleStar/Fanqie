@@ -36,6 +36,20 @@ Copy-Item "$root\resources\glyphmap.json" "$app\resources\glyphmap.json"
 Copy-Item "$root\ui\*" "$app\ui\" -Recurse
 Copy-Item "$root\node_modules\opentype.js" "$app\node_modules\opentype.js" -Recurse
 
+Write-Host '复制内置语音 ...'
+$ttsDir = Join-Path $root 'tools\tts'
+if (Test-Path (Join-Path $ttsDir 'piper\piper.exe')) {
+  New-Item -ItemType Directory -Force -Path "$app\tts" | Out-Null
+  Copy-Item (Join-Path $ttsDir 'piper\*') "$app\tts\" -Recurse -Force
+  if (Test-Path (Join-Path $ttsDir 'voices')) {
+    New-Item -ItemType Directory -Force -Path "$app\tts\voices" | Out-Null
+    Copy-Item (Join-Path $ttsDir 'voices\*') "$app\tts\voices\" -Recurse -Force
+  }
+  Write-Host ('  内置语音已打包: ' + [math]::Round((Get-ChildItem "$app\tts" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1) + ' MB')
+} else {
+  Write-Warning '未找到 tools\tts\piper，听书将回退到系统语音'
+}
+
 Write-Host '复制 Python 引擎 ...'
 Copy-Item "$root\engine" "$app\engine" -Recurse
 $pyZip = $env:FQ_PYEMBED
@@ -57,7 +71,8 @@ Copy-Item "$wv2\lib\net462\Microsoft.Web.WebView2.Core.dll" $dist
 Copy-Item "$wv2\lib\net462\Microsoft.Web.WebView2.WinForms.dll" $dist
 
 Write-Host '编译 C# 外壳 ...'
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 $speech = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.Speech') -Filter 'System.Speech.dll' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
 if (-not $speech) { throw '未找到 System.Speech.dll（.NET Framework 4.x）' }
 & $csc /nologo /target:winexe /platform:x64 /optimize+ `

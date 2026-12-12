@@ -413,31 +413,617 @@ namespace FanqieReader
             }
         }
 
-        private static void WireTts(Form form, WebView2 webView)
+        /* ---------------- 在线更新（GitHub Releases） ---------------- */
+
+        private const string AppVersion = "1.2.0";
+        private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
+        private static bool _updateChecking = false;
+
+        private static string UpdateCacheFile
         {
-            if (_synth == null) return;
+            get { return Path.Combine(DataDir, "update.json"); }
+        }
+
+        private static void WireUpdate(Form form, WebView2 webView)
+        {
             try
             {
-
-                _synth.SpeakCompleted += delegate
+                webView.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
                 {
+                    string msg = null;
+                    try { msg = e.TryGetWebMessageAsString(); }
+                    catch (Exception) { return; }
+                    if (msg == "checkupdate") CheckUpdates(form, true);
+                };
+            }
+            catch (Exception ex)
+            {
+                Log("update wire failed: " + ex.Message);
+            }
+        }
+
+        private static void StartUpdateCheck(Form form)
+        {
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                try
+                {
+                    // 启动 3 秒后再查，别和首屏抢资源
+                    System.Threading.Thread.Sleep(3000);
+                    var info = FetchLatest();
+                    if (info == null) return;
+                    bool newer = IsNewer(info.Tag, AppVersion);
+                    Log("update check: latest=" + info.Tag + " current=" + AppVersion + " newer=" + newer + " setup=" + (info.SetupUrl.Length > 0));
+                    if (!newer) { SaveCheckStamp(info.Tag); return; }
+                    form.BeginInvoke((MethodInvoker)delegate { ShowUpdateDialog(form, info); });
+                }
+                catch (Exception ex)
+                {
+                    Log("update check failed: " + ex.Message);
+                }
+            });
+        }
+
+        private static bool ShouldCheck()
+        {
+            try
+            {
+                if (!File.Exists(UpdateCacheFile)) return true;
+                string raw = File.ReadAllText(UpdateCacheFile);
+                string at = GetJsonString(raw, "lastCheck");
+                long ts = 0;
+                long.TryParse(at, out ts);
+                if (ts <= 0) return true;
+                return (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts) > 6 * 3600;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        private static void SaveCheckStamp(string tag)
+        {
+            try
+            {
+                string ignored = "";
+                if (File.Exists(UpdateCacheFile))
+                {
+                    string raw = File.ReadAllText(UpdateCacheFile);
+                    string ig = GetJsonString(raw, "ignoredVersion");
+                    if (ig != null) ignored = ig;
+                }
+                string json = "{\"lastCheck\":\"" + DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    + "\",\"ignoredVersion\":\"" + ignored.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
+                File.WriteAllText(UpdateCacheFile, json);
+            }
+            catch (Exception) { }
+        }
+
+        private static string GetIgnoredVersion()
+        {
+            try
+            {
+                if (!File.Exists(UpdateCacheFile)) return "";
+                return GetJsonString(File.ReadAllText(UpdateCacheFile), "ignoredVersion") ?? "";
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static void IgnoreVersion(string tag)
+        {
+            try
+            {
+                string json = "{\"lastCheck\":\"" + DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    + "\",\"ignoredVersion\":\"" + tag.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}";
+                File.WriteAllText(UpdateCacheFile, json);
+            }
+            catch (Exception) { }
+        }
+
+        private class UpdateInfo
+        {
+            public string Tag = "";
+            public bool Forced = false;
+            public string Name = "";
+            public string Notes = "";
+            public string SetupUrl = "";
+            public long Size = 0;
+        }
+
+        private static string GetJsonString(string raw, string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(raw, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            if (!m.Success) return null;
+            return Unescape(m.Groups[1].Value);
+        }
+
+        private static string Unescape(string s)
+        {
+            return s.Replace("\\r", "\r").Replace("\\n", "\n").Replace("\\t", "\t")
+                    .Replace("\\\"", "\"").Replace("\\\\", "\\").Replace("\\/", "/");
+        }
+
+        private static UpdateInfo FetchLatest()
+        {
+            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; }
+            catch (Exception) { }
+
+            // 优先走 releases/latest 的 302 跳转（不占 API 配额，也不会被限流）
+            var info = FetchByRedirect();
+            if (info != null) return info;
+            return FetchByApi();
+        }
+
+        private static UpdateInfo FetchByRedirect()
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("https://github.com/SouthernPoleStar/Fanqie/releases/latest");
+                req.UserAgent = "FanqieReader-Updater";
+                req.Proxy = null;
+                req.Timeout = 15000;
+                req.AllowAutoRedirect = false;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    string loc = resp.Headers["Location"] ?? "";
+                    resp.Close();
+                    int idx = loc.IndexOf("/releases/tag/");
+                    if (idx < 0) return null;
+                    string tag = loc.Substring(idx + "/releases/tag/".Length).Trim('/');
+                    if (tag.Length == 0) return null;
+
+                    var info = new UpdateInfo();
+                    info.Tag = tag;
+                    info.Forced = IsForcedTag(tag);
+                    info.Name = "番茄阅读器 " + tag;
+                    info.SetupUrl = "https://github.com/SouthernPoleStar/Fanqie/releases/download/" + tag + "/FanqieReader-" + tag.TrimStart('v', 'V') + "-setup.exe";
+                    info.Notes = FetchNotes(tag);
+                    return info;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("update redirect failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static string FetchNotes(string tag)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("https://github.com/SouthernPoleStar/Fanqie/releases/tag/" + tag);
+                req.UserAgent = "FanqieReader-Updater";
+                req.Proxy = null;
+                req.Timeout = 15000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string html = reader.ReadToEnd();
+                    var m = System.Text.RegularExpressions.Regex.Match(html, @"<div[^>]*class=""[^""]*markdown-body[^""]*""[^>]*>([\s\S]*?)</div>");
+                    if (!m.Success) return "";
+                    string body = m.Groups[1].Value;
+                    body = System.Text.RegularExpressions.Regex.Replace(body, @"<br\s*/?>", "\n");
+                    body = System.Text.RegularExpressions.Regex.Replace(body, @"</(p|li|h\d|div)>", "\n");
+                    body = System.Text.RegularExpressions.Regex.Replace(body, "<[^>]+>", "");
+                    body = System.Net.WebUtility.HtmlDecode(body);
+                    body = body.Replace("\r", "");
+                    body = System.Text.RegularExpressions.Regex.Replace(body, @"\n{3,}", "\n\n").Trim();
+                    if (body.Length > 1500) body = body.Substring(0, 1500) + "…";
+                    return body;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("update notes failed: " + ex.Message);
+                return "";
+            }
+        }
+
+        private static UpdateInfo FetchByApi()
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(LatestReleaseUrl);
+                req.UserAgent = "FanqieReader-Updater";
+                req.Accept = "application/vnd.github+json";
+                req.Proxy = null;
+                req.Timeout = 15000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    string raw = reader.ReadToEnd();
+                    var info = new UpdateInfo();
+                    info.Tag = GetJsonString(raw, "tag_name") ?? "";
+                info.Forced = IsForcedTag(info.Tag);
+                    info.Name = GetJsonString(raw, "name") ?? info.Tag;
+                    info.Notes = GetJsonString(raw, "body") ?? "";
+                    if (info.Tag.Length == 0) return null;
+                    var m = System.Text.RegularExpressions.Regex.Match(raw, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.exe)\"");
+                    if (m.Success) info.SetupUrl = m.Groups[1].Value;
+                    return info;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("update api failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static bool IsForcedTag(string tag)
+        {
+            if (string.IsNullOrEmpty(tag)) return false;
+            return tag.IndexOf("Must.be.updated", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsNewer(string remote, string local)
+        {
+            try
+            {
+                var ma = System.Text.RegularExpressions.Regex.Match(remote ?? "", "^[vV]?(\\d+(?:\\.\\d+)*)");
+                var mb = System.Text.RegularExpressions.Regex.Match(local ?? "", "^[vV]?(\\d+(?:\\.\\d+)*)");
+                string a = ma.Success ? ma.Groups[1].Value : "0";
+                string b = mb.Success ? mb.Groups[1].Value : "0";
+                string[] pa = a.Split('.');
+                string[] pb = b.Split('.');
+                int n = Math.Max(pa.Length, pb.Length);
+                for (int i = 0; i < n; i++)
+                {
+                    int x = 0, y = 0;
+                    if (i < pa.Length) int.TryParse(pa[i], out x);
+                    if (i < pb.Length) int.TryParse(pb[i], out y);
+                    if (x != y) return x > y;
+                }
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static void CheckUpdates(Form owner, bool manual)
+        {
+            if (_updateChecking) return;
+            _updateChecking = true;
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                try
+                {
+                    var info = FetchLatest();
+                    if (info == null)
+                    {
+                        owner.BeginInvoke((MethodInvoker)delegate
+                        {
+                            MessageBox.Show(owner, "检查更新失败：无法访问 GitHub", "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        });
+                        return;
+                    }
+                    bool newer = IsNewer(info.Tag, AppVersion);
+                    if (!newer)
+                    {
+                        if (manual)
+                        {
+                            owner.BeginInvoke((MethodInvoker)delegate
+                            {
+                                MessageBox.Show(owner, "已是最新版本（" + AppVersion + "）", "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            });
+                        }
+                        SaveCheckStamp(info.Tag);
+                        return;
+                    }
+                    if (!manual && info.Tag == GetIgnoredVersion()) return;
+                    owner.BeginInvoke((MethodInvoker)delegate { ShowUpdateDialog(owner, info); });
+                }
+                catch (Exception ex)
+                {
+                    Log("update check failed: " + ex.Message);
+                    if (manual)
+                    {
+                        try
+                        {
+                            owner.BeginInvoke((MethodInvoker)delegate
+                            {
+                                MessageBox.Show(owner, "检查更新失败：" + ex.Message, "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            });
+                        }
+                        catch (Exception) { }
+                    }
+                }
+                finally
+                {
+                    _updateChecking = false;
+                }
+            });
+        }
+
+        private static void ShowUpdateDialog(Form owner, UpdateInfo info)
+        {
+            try
+            {
+                bool forced = info.Forced;
+                var dlg = new Form();
+                dlg.AutoScaleMode = AutoScaleMode.None;
+                dlg.Text = forced ? "需要更新后才能继续使用" : "发现新版本";
+                dlg.Width = 560;
+                dlg.Height = forced ? 470 : 460;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.ControlBox = !forced;
+                dlg.BackColor = System.Drawing.Color.FromArgb(20, 23, 27);
+                dlg.ForeColor = System.Drawing.Color.FromArgb(233, 230, 223);
+
+                var title = new Label();
+                title.Text = (forced ? "此版本必须更新  " : "发现新版本  ") + info.Tag;
+                title.Font = new System.Drawing.Font("Microsoft YaHei UI", 13F, System.Drawing.FontStyle.Bold);
+                title.ForeColor = System.Drawing.Color.FromArgb(233, 161, 59);
+                title.SetBounds(22, 18, 500, 32);
+                dlg.Controls.Add(title);
+
+                var sub = new Label();
+                sub.Text = "当前版本 " + AppVersion + "  ·  最新版本 " + info.Tag + (info.Size > 0 ? "  ·  " + Math.Round(info.Size / 1024.0 / 1024.0, 1) + " MB" : "");
+                sub.ForeColor = System.Drawing.Color.FromArgb(150, 155, 162);
+                sub.SetBounds(22, 52, 500, 22);
+                dlg.Controls.Add(sub);
+
+                var notes = new TextBox();
+                notes.Multiline = true;
+                notes.ReadOnly = true;
+                notes.ScrollBars = ScrollBars.Vertical;
+                notes.BorderStyle = BorderStyle.FixedSingle;
+                notes.BackColor = System.Drawing.Color.FromArgb(28, 32, 38);
+                notes.ForeColor = System.Drawing.Color.FromArgb(220, 218, 212);
+                notes.Text = info.Notes.Length > 0 ? info.Notes : "（该版本没有填写更新说明）";
+                notes.SetBounds(22, 84, 500, 250);
+                dlg.Controls.Add(notes);
+
+                if (forced)
+                {
+                    var warn = new Label();
+                    warn.Text = "该版本标记为必须更新，更新完成前无法使用。";
+                    warn.ForeColor = System.Drawing.Color.FromArgb(233, 161, 59);
+                    warn.SetBounds(22, 340, 500, 20);
+                    dlg.Controls.Add(warn);
+                }
+
+                var bar = new ProgressBar();
+                bar.Minimum = 0;
+                bar.Maximum = 100;
+                bar.SetBounds(22, 366, 500, 8);
+                bar.Visible = false;
+                dlg.Controls.Add(bar);
+
+                var tip = new Label();
+                tip.SetBounds(22, 376, 340, 20);
+                tip.ForeColor = System.Drawing.Color.FromArgb(150, 155, 162);
+                tip.Visible = false;
+                dlg.Controls.Add(tip);
+
+                var btnNow = new Button();
+                btnNow.Text = "立即更新";
+                btnNow.SetBounds(forced ? 392 : 300, 402, 108, 34);
+                btnNow.FlatStyle = FlatStyle.Flat;
+                btnNow.FlatAppearance.BorderSize = 0;
+                btnNow.BackColor = System.Drawing.Color.FromArgb(233, 161, 59);
+                btnNow.ForeColor = System.Drawing.Color.FromArgb(23, 18, 10);
+                btnNow.Font = new System.Drawing.Font("Microsoft YaHei UI", 9.5F, System.Drawing.FontStyle.Bold);
+                btnNow.Cursor = Cursors.Hand;
+                dlg.Controls.Add(btnNow);
+
+                Button btnLater = null;
+                Button btnSkip = null;
+                if (!forced)
+                {
+                    btnLater = new Button();
+                    btnLater.Text = "稍后";
+                    btnLater.SetBounds(414, 402, 60, 34);
+                    btnLater.FlatStyle = FlatStyle.Flat;
+                    btnLater.FlatAppearance.BorderSize = 0;
+                    btnLater.BackColor = System.Drawing.Color.FromArgb(32, 37, 43);
+                    btnLater.ForeColor = System.Drawing.Color.FromArgb(200, 200, 200);
+                    btnLater.Cursor = Cursors.Hand;
+                    dlg.Controls.Add(btnLater);
+
+                    btnSkip = new Button();
+                    btnSkip.Text = "忽略此版本";
+                    btnSkip.SetBounds(478, 402, 44, 34);
+                    btnSkip.FlatStyle = FlatStyle.Flat;
+                    btnSkip.FlatAppearance.BorderSize = 0;
+                    btnSkip.BackColor = System.Drawing.Color.FromArgb(20, 23, 27);
+                    btnSkip.ForeColor = System.Drawing.Color.FromArgb(130, 135, 142);
+                    btnSkip.Font = new System.Drawing.Font("Microsoft YaHei UI", 8F);
+                    btnSkip.Cursor = Cursors.Hand;
+                    dlg.Controls.Add(btnSkip);
+
+                    btnLater.Click += delegate { dlg.Close(); };
+                    btnSkip.Click += delegate { IgnoreVersion(info.Tag); dlg.Close(); };
+                }
+                else
+                {
+                    // 强制更新不允许关闭窗口（Alt+F4 / 右上角 / 任务栏关闭都拦掉）
+                    bool allowClose = false;
+                    dlg.FormClosing += delegate(object s2, FormClosingEventArgs e2)
+                    {
+                        if (!allowClose) e2.Cancel = true;
+                    };
+                    var btnQuit = new Button();
+                    btnQuit.Text = "退出程序";
+                    btnQuit.SetBounds(300, 402, 80, 34);
+                    btnQuit.FlatStyle = FlatStyle.Flat;
+                    btnQuit.FlatAppearance.BorderSize = 0;
+                    btnQuit.BackColor = System.Drawing.Color.FromArgb(28, 32, 38);
+                    btnQuit.ForeColor = System.Drawing.Color.FromArgb(160, 160, 160);
+                    btnQuit.Cursor = Cursors.Hand;
+                    btnQuit.Click += delegate
+                    {
+                        var r = MessageBox.Show(dlg, "退出后将无法使用，确定退出吗？", "退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        if (r == DialogResult.Yes) { allowClose = true; Application.Exit(); }
+                    };
+                    dlg.Controls.Add(btnQuit);
+                    dlg.FormClosing += delegate(object s3, FormClosingEventArgs e3) { };
+                }
+
+                btnNow.Click += delegate
+                {
+                    if (string.IsNullOrEmpty(info.SetupUrl))
+                    {
+                        MessageBox.Show(dlg, "该版本没有可下载的安装包，请到 Releases 页面手动下载。", "更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    btnNow.Enabled = false;
+                    if (btnLater != null) btnLater.Enabled = false;
+                    if (btnSkip != null) btnSkip.Enabled = false;
+                    bar.Visible = true;
+                    tip.Visible = true;
+                    tip.Text = "准备下载…";
+                    DownloadAndRun(dlg, info, bar, tip);
+                };
+
+                dlg.ShowDialog(owner);
+            }
+            catch (Exception ex)
+            {
+                Log("update dialog failed: " + ex.Message);
+            }
+        }
+
+        private static void DownloadAndRun(Form dlg, UpdateInfo info, ProgressBar bar, Label tip)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FanqieReader-update");
+            try { Directory.CreateDirectory(dir); } catch (Exception) { }
+            string file = Path.Combine(dir, "FanqieReader-" + info.Tag + "-setup.exe");
+
+            string[] urls = new string[]
+            {
+                info.SetupUrl,
+                "https://ghfast.top/" + info.SetupUrl,
+                "https://gh-proxy.com/" + info.SetupUrl
+            };
+
+            var th = new System.Threading.Thread(delegate()
+            {
+                string lastError = "";
+                for (int i = 0; i < urls.Length; i++)
+                {
+                    if (string.IsNullOrEmpty(urls[i])) continue;
                     try
                     {
-                        form.BeginInvoke(new Action(delegate
+                        UpdateTip(dlg, tip, "连接中…（线路 " + (i + 1) + "/" + urls.Length + "）");
+                        DownloadTo(urls[i], file, dlg, bar, tip);
+                        UpdateTip(dlg, tip, "下载完成，正在启动安装程序…");
+                        try
                         {
-                            try
+                            var psi = new ProcessStartInfo(file);
+                            psi.UseShellExecute = true;
+                            psi.Verb = "runas";
+                            Process.Start(psi);
+                            Log("update installer launched: " + file);
+                            dlg.BeginInvoke((MethodInvoker)delegate { Application.Exit(); });
+                        }
+                        catch (Exception ex)
+                        {
+                            Log("update launch failed: " + ex.Message);
+                            dlg.BeginInvoke((MethodInvoker)delegate
                             {
-                                webView.CoreWebView2.ExecuteScriptAsync("window.__onTtsDone && window.__onTtsDone()");
-                            }
-                            catch (Exception)
-                            {
-                            }
-                        }));
+                                MessageBox.Show(dlg, "启动安装程序失败：" + ex.Message + "\n文件已下载到：" + file, "更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            });
+                        }
+                        return;
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
+                        lastError = DescribeError(ex);
+                        Log("update download failed (line " + (i + 1) + "): " + lastError + " | " + urls[i]);
                     }
-                };
+                }
+                dlg.BeginInvoke((MethodInvoker)delegate
+                {
+                    MessageBox.Show(dlg, "下载失败：" + lastError + "\n\n可以到发布页手动下载：\nhttps://github.com/SouthernPoleStar/Fanqie/releases/tag/" + info.Tag, "更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    dlg.Close();
+                });
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        private static void UpdateTip(Form dlg, Label tip, string text)
+        {
+            try { dlg.BeginInvoke((MethodInvoker)delegate { tip.Text = text; }); } catch (Exception) { }
+        }
+
+        private static string DescribeError(Exception ex)
+        {
+            var e = ex;
+            while (e.InnerException != null) e = e.InnerException;
+            string m = e.Message;
+            if (e is WebException)
+            {
+                var we = (WebException)e;
+                if (we.Status == WebExceptionStatus.Timeout) m = "连接超时";
+                else if (we.Status == WebExceptionStatus.TrustFailure) m = "证书校验失败（检查系统时间或代理）";
+                else if (we.Status == WebExceptionStatus.ProxyNameResolutionFailure) m = "代理解析失败";
+            }
+            return m;
+        }
+
+        private static void DownloadTo(string url, string file, Form dlg, ProgressBar bar, Label tip)
+        {
+            try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; } catch (Exception) { }
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "FanqieReader-Updater";
+            req.Proxy = null;
+            req.Timeout = 20000;
+            req.ReadWriteTimeout = 30000;
+            req.AllowAutoRedirect = true;
+
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var stream = resp.GetResponseStream())
+            using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                long total = resp.ContentLength;
+                byte[] buf = new byte[81920];
+                long got = 0;
+                int n;
+                int lastPct = -1;
+                while ((n = stream.Read(buf, 0, buf.Length)) > 0)
+                {
+                    fs.Write(buf, 0, n);
+                    got += n;
+                    int pct = total > 0 ? (int)(got * 100 / total) : 0;
+                    if (pct != lastPct)
+                    {
+                        lastPct = pct;
+                        int p = pct;
+                        long g2 = got, t2 = total;
+                        try
+                        {
+                            dlg.BeginInvoke((MethodInvoker)delegate
+                            {
+                                bar.Value = Math.Min(100, Math.Max(0, p));
+                                tip.Text = "下载中 " + p + "%  ·  " + Math.Round(g2 / 1024.0 / 1024.0, 1) + " / " + (t2 > 0 ? Math.Round(t2 / 1024.0 / 1024.0, 1).ToString() : "?") + " MB";
+                            });
+                        }
+                        catch (Exception) { }
+                    }
+                }
+            }
+        }
+
+        private static void WireTts(Form form, WebView2 webView)
+        {
+            try
+            {
+                if (_synth != null)
+                {
+                    _synth.SpeakCompleted += delegate
+                    {
+                        NotifyTtsDone(form, webView);
+                    };
+                }
 
                 webView.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
                 {
@@ -447,14 +1033,24 @@ namespace FanqieReader
                     if (string.IsNullOrEmpty(msg)) return;
                     if (msg == "stop")
                     {
-                        try { _synth.SpeakAsyncCancelAll(); } catch (Exception) { }
+                        StopTts();
+                        try { if (_synth != null) _synth.SpeakAsyncCancelAll(); } catch (Exception) { }
                         return;
                     }
                     if (msg.StartsWith("speak|"))
                     {
-                        string text = msg.Substring(6);
+                        string rest = msg.Substring(6);
+                        double rate = 1.0;
+                        int sep = rest.IndexOf('|');
+                        if (sep > 0)
+                        {
+                            double.TryParse(rest.Substring(0, sep), out rate);
+                            rest = rest.Substring(sep + 1);
+                        }
+                        if (rate <= 0) rate = 1.0;
+                        string text = rest;
                         if (text.Length > 1500) text = text.Substring(0, 1500);
-                        try { _synth.SpeakAsync(text); } catch (Exception ex) { Log("tts error " + ex.Message); }
+                        SpeakText(form, webView, text, rate);
                     }
                 };
             }
@@ -462,6 +1058,143 @@ namespace FanqieReader
             {
                 Log("tts setup failed: " + ex.Message);
             }
+        }
+
+        /* ---------------- 内置语音（Piper，离线，不依赖系统语音包） ---------------- */
+
+        private static Process _ttsProc;
+        private static System.Media.SoundPlayer _ttsPlayer;
+        private static bool _ttsCancel;
+
+        private static string TtsDir
+        {
+            get { return Path.Combine(BaseDir, "tts"); }
+        }
+
+        private static string PiperModel()
+        {
+            try
+            {
+                string[] cands = new string[] { "zh_CN-huayan-medium.onnx", "zh_CN-huayan-x_low.onnx" };
+                for (int i = 0; i < cands.Length; i++)
+                {
+                    string p = Path.Combine(TtsDir, "voices", cands[i]);
+                    if (File.Exists(p)) return p;
+                }
+                return null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static bool PiperAvailable()
+        {
+            try
+            {
+                return File.Exists(Path.Combine(TtsDir, "piper.exe")) && PiperModel() != null;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static void StopTts()
+        {
+            _ttsCancel = true;
+            try { if (_ttsPlayer != null) _ttsPlayer.Stop(); } catch (Exception) { }
+            try { if (_ttsProc != null && !_ttsProc.HasExited) _ttsProc.Kill(); } catch (Exception) { }
+        }
+
+        private static void NotifyTtsDone(Form form, WebView2 webView)
+        {
+            try
+            {
+                form.BeginInvoke(new Action(delegate
+                {
+                    try { webView.CoreWebView2.ExecuteScriptAsync("window.__onTtsDone && window.__onTtsDone()"); }
+                    catch (Exception) { }
+                }));
+            }
+            catch (Exception) { }
+        }
+
+        private static void SpeakText(Form form, WebView2 webView, string text, double rate)
+        {
+            StopTts();
+            _ttsCancel = false;
+
+            if (PiperAvailable())
+            {
+                System.Threading.Tasks.Task.Run(delegate
+                {
+                    bool ok = false;
+                    try { ok = PiperSpeak(text, rate); }
+                    catch (Exception ex) { Log("piper error: " + ex.Message); }
+                    if (!ok && !_ttsCancel) FallbackSpeak(form, webView, text);
+                    else if (!_ttsCancel) NotifyTtsDone(form, webView);
+                });
+                return;
+            }
+            FallbackSpeak(form, webView, text);
+        }
+
+        private static void FallbackSpeak(Form form, WebView2 webView, string text)
+        {
+            if (_synth != null)
+            {
+                try { _synth.SpeakAsync(text); return; }
+                catch (Exception ex) { Log("sapi fallback failed: " + ex.Message); }
+            }
+            NotifyTtsDone(form, webView);
+        }
+
+        private static bool PiperSpeak(string text, double rate)
+        {
+            string wav = Path.Combine(Path.GetTempPath(), "fq-tts-" + Guid.NewGuid().ToString("N") + ".wav");
+            string exe = Path.Combine(TtsDir, "piper.exe");
+            string model = PiperModel();
+            double lengthScale = 1.0 / rate;
+            if (lengthScale < 0.5) lengthScale = 0.5;
+            if (lengthScale > 2.0) lengthScale = 2.0;
+
+            var psi = new ProcessStartInfo(exe);
+            psi.Arguments = "--model \"" + model + "\" --output_file \"" + wav + "\" --length_scale " + lengthScale.ToString("0.00", CultureInfo.InvariantCulture);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardInput = true;
+            psi.RedirectStandardError = true;
+            psi.WorkingDirectory = TtsDir;
+
+            Process proc = Process.Start(psi);
+            _ttsProc = proc;
+            try
+            {
+                var stdin = new StreamWriter(proc.StandardInput.BaseStream, new UTF8Encoding(false));
+                stdin.Write(text);
+                stdin.Close();
+            }
+            catch (Exception ex) { Log("piper stdin failed: " + ex.Message); }
+
+            if (!proc.WaitForExit(90000))
+            {
+                try { proc.Kill(); } catch (Exception) { }
+                return false;
+            }
+            if (_ttsCancel) { try { File.Delete(wav); } catch (Exception) { } return true; }
+            if (proc.ExitCode != 0 || !File.Exists(wav)) return false;
+
+            try
+            {
+                _ttsPlayer = new System.Media.SoundPlayer(wav);
+                _ttsPlayer.PlaySync();
+            }
+            catch (Exception ex)
+            {
+                Log("play failed: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                try { File.Delete(wav); } catch (Exception) { }
+            }
+            return true;
         }
 
         private static void WireLogin(Form form, WebView2 webView)
@@ -630,11 +1363,14 @@ namespace FanqieReader
                 settings.AreBrowserAcceleratorKeysEnabled = false;
 
                 webView.CoreWebView2.Navigate("http://127.0.0.1:" + _port + "/");
+                webView.CoreWebView2.ExecuteScriptAsync("window.__APP_VERSION='" + AppVersion + "';");
+                StartUpdateCheck(form);
                 Log("navigated");
 
                 WireTts(form, webView);
                 WireLogin(form, webView);
                 WireComic(form, webView);
+                WireUpdate(form, webView);
             }
             catch (Exception ex)
             {

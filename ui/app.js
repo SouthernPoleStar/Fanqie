@@ -535,7 +535,7 @@ function speakCurrent() {
   }
   const br = ttsBridge();
   if (br) {
-    br.postMessage('speak|' + text);
+    br.postMessage('speak|' + (Number(settings().ttsRate) || 1) + '|' + text);
     return;
   }
   const u = new SpeechSynthesisUtterance(text);
@@ -885,6 +885,14 @@ function bind() {
   $('#search-btn').addEventListener('click', () => doSearch($('#search-input').value));
   $('#search-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doSearch(e.target.value);
+  });
+  const verEl = $('#app-version');
+  if (verEl && window.__APP_VERSION) verEl.textContent = window.__APP_VERSION;
+  $('#btn-check-update').addEventListener('click', function () {
+    const b = bridge();
+    if (!b) return toast('检查更新需要在客户端里使用');
+    b.postMessage('checkupdate');
+    toast('正在检查更新…');
   });
   $('#btn-more').addEventListener('click', () => doSearch(state.search.kw, true));
   $('#comic-btn').addEventListener('click', () => openComic($('#comic-input').value));
