@@ -25,9 +25,10 @@ Compress-Archive -Path $items -DestinationPath $payload -CompressionLevel Optima
 Write-Host ('  载荷 ' + [math]::Round((Get-Item $payload).Length / 1MB, 1) + ' MB')
 
 Write-Host '编译安装程序 ...'
-$csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$zipAsm = 'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.IO.Compression\v4.0_4.0.0.0__b77a5c561934e089\System.IO.Compression.dll'
-$zipFsAsm = 'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.IO.Compression.FileSystem\v4.0_4.0.0.0__b77a5c561934e089\System.IO.Compression.FileSystem.dll'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$zipAsm = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.IO.Compression') -Filter 'System.IO.Compression.dll' -Recurse | Select-Object -First 1 -ExpandProperty FullName
+$zipFsAsm = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.IO.Compression.FileSystem') -Filter 'System.IO.Compression.FileSystem.dll' -Recurse | Select-Object -First 1 -ExpandProperty FullName
 
 if (Test-Path $setup) { Remove-Item $setup -Force }
 & $csc /nologo /target:winexe /platform:x64 /optimize+ `

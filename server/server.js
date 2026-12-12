@@ -12,6 +12,21 @@ const { Engine } = require('../src/engine');
 const ROOT = path.join(__dirname, '..');
 const UI_DIR = path.join(ROOT, 'ui');
 const PORT = Number(process.argv[2]) || 17866;
+const TOKEN = process.env.FQ_TOKEN || '';
+const SELF_ORIGIN = 'http://127.0.0.1:' + PORT;
+
+function originAllowed(req) {
+  if (!TOKEN) return true; // 兼容手动起服务调试
+  const origin = req.headers.origin || '';
+  const referer = req.headers.referer || '';
+  const check = (v) => !v || v.indexOf(SELF_ORIGIN) === 0;
+  return check(origin) && check(referer);
+}
+
+function tokenAllowed(req) {
+  if (!TOKEN) return true;
+  return req.headers['x-fq-token'] === TOKEN;
+}
 
 const DATA_DIR = process.env.FQ_DATA_DIR || path.join(ROOT, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -20,17 +35,28 @@ const store = new Store(DATA_DIR);
 /* ---------------- 登录态 / 评论 ---------------- */
 
 const SESSION_FILE = path.join(DATA_DIR, 'session.json');
+const SESSION_BLOB = path.join(DATA_DIR, 'session.bin');
+let memoryCookie = process.env.FQ_COOKIE || '';
 
 function loadSession() {
+  let meta = {};
   try {
-    return JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
+    meta = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
   } catch (e) {
-    return { cookie: '', name: '', avatar: '' };
+    meta = {};
   }
+  return { cookie: memoryCookie || '', name: meta.name || '', avatar: meta.avatar || '', userId: meta.userId || '' };
 }
 
 function saveSession(s) {
-  fs.writeFileSync(SESSION_FILE, JSON.stringify(s, null, 2), 'utf8');
+  const meta = { name: s.name || '', avatar: s.avatar || '', userId: s.userId || '', at: Date.now() };
+  fs.writeFileSync(SESSION_FILE, JSON.stringify(meta, null, 2), 'utf8');
+}
+
+function clearSession() {
+  memoryCookie = '';
+  try { fs.unlinkSync(SESSION_FILE); } catch (e) { /* ignore */ }
+  try { fs.unlinkSync(SESSION_BLOB); } catch (e) { /* ignore */ }
 }
 
 function userInfoFrom(data) {
@@ -58,7 +84,8 @@ async function loginWithCookie(cookie) {
     throw new Error(json.message || '登录状态无效');
   }
   const info = userInfoFrom(json.data);
-  saveSession({ cookie, name: info.name, avatar: info.avatar, userId: info.userId, at: Date.now() });
+  memoryCookie = cookie;
+  saveSession({ name: info.name, avatar: info.avatar, userId: info.userId });
   return info;
 }
 
@@ -406,6 +433,11 @@ const server = http.createServer(async (req, res) => {
   const parsed = url.parse(req.url, true);
   const pathname = decodeURIComponent(parsed.pathname || '/');
 
+  if (pathname.indexOf('/api/') === 0) {
+    if (!originAllowed(req)) return sendJson(res, { ok: false, error: '来源校验失败', hint: '请通过客户端打开，不要从其他网页访问本地服务' }, 403);
+    if (!tokenAllowed(req)) return sendJson(res, { ok: false, error: '缺少访问令牌', hint: '本地服务已启用随机令牌保护，请重启客户端' }, 403);
+  }
+
   try {
     if (pathname === '/api/ping') return sendJson(res, { ok: true });
 
@@ -441,14 +473,27 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/chapter') {
       const item = (parsed.query.item || '').trim();
       const book = (parsed.query.book || '').trim();
-      if (!item) return sendJson(res, { ok: false, error: '缺少章节' }, 400);
+      if (!item) return sendJson(res, { ok: false, error: '缺少章节', hint: '请从目录里选择章节' }, 400);
+      if (!book) return sendJson(res, { ok: false, error: '缺少书籍 ID', hint: '请从书籍详情页进入阅读' }, 400);
 
-      if (book) {
+      let engineErr = '引擎未返回内容';
+      try {
         const fast = await chapterViaEngine(book, item);
-        if (fast) return sendJson(res, { ok: true, chapter: fast, engine: true });
+        if (fast) return sendJson(res, { ok: true, chapter: fast, source: 'engine' });
+      } catch (e) {
+        engineErr = e.message || String(e);
       }
-      const chapter = await fq.getChapter(item, DATA_DIR);
-      return sendJson(res, { ok: true, chapter, engine: false });
+
+      try {
+        const chapter = await fq.getChapter(item, DATA_DIR);
+        return sendJson(res, { ok: true, chapter, source: 'web', degraded: true });
+      } catch (e) {
+        return sendJson(res, {
+          ok: false,
+          error: '正文获取失败',
+          hint: 'App 接口：' + engineErr + '；网页兜底：' + (e.message || e) + '。常见原因：设备被限流（等 30 秒重试）、章节需登录/付费、或接口变动。',
+        }, 502);
+      }
     }
 
     if (pathname === '/api/session') {
@@ -464,7 +509,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/logout') {
-      saveSession({ cookie: '', name: '', avatar: '' });
+      clearSession();
       return sendJson(res, { ok: true });
     }
 
@@ -517,6 +562,10 @@ const server = http.createServer(async (req, res) => {
     if (!abs.startsWith(UI_DIR)) return send(res, 403, 'Forbidden', 'text/plain');
     fs.readFile(abs, (err, buf) => {
       if (err) return send(res, 404, 'Not Found', 'text/plain; charset=utf-8');
+      if (path.extname(abs).toLowerCase() === '.html' && TOKEN) {
+        const html = buf.toString('utf8').replace('</head>', '<script>window.__FQ_TOKEN__=' + JSON.stringify(TOKEN) + ';</script></head>');
+        return send(res, 200, html, 'text/html; charset=utf-8');
+      }
       send(res, 200, buf, MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream');
     });
   } catch (e) {

@@ -30,14 +30,18 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 /* ================== 工具 ================== */
 
 async function api(path, options) {
-  const res = await fetch(path, options);
+  const opts = Object.assign({}, options || {});
+  const headers = Object.assign({}, opts.headers || {});
+  if (window.__FQ_TOKEN__) headers['X-FQ-Token'] = window.__FQ_TOKEN__;
+  opts.headers = headers;
+  const res = await fetch(path, opts);
   let json;
   try {
     json = await res.json();
   } catch (e) {
     throw new Error('服务返回异常');
   }
-  if (!json.ok) throw new Error(json.error || '请求失败');
+  if (!json.ok) throw new Error((json.error || '请求失败') + (json.hint ? '（' + json.hint + '）' : ''));
   return json;
 }
 

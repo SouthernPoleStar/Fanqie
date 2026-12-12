@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Speech.Synthesis;
 using System.Text;
 using System.Threading;
@@ -36,6 +37,7 @@ namespace FanqieReader
         private static int _port;
         private static string _logFile;
         private static SpeechSynthesizer _synth;
+        private static string _token = "";
 
         private static void Log(string message)
         {
@@ -102,6 +104,41 @@ namespace FanqieReader
             get { return AppDomain.CurrentDomain.BaseDirectory; }
         }
 
+        private static string _secureCookie = "";
+
+        private static void LoadSecureCookie()
+        {
+            try
+            {
+                string file = Path.Combine(DataDir, "session.bin");
+                if (!File.Exists(file)) return;
+                byte[] enc = File.ReadAllBytes(file);
+                byte[] plain = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
+                _secureCookie = Encoding.UTF8.GetString(plain);
+                Log("cookie loaded (dpapi) len=" + _secureCookie.Length);
+            }
+            catch (Exception ex)
+            {
+                Log("cookie load failed: " + ex.Message);
+            }
+        }
+
+        private static void SaveSecureCookie(string cookie)
+        {
+            try
+            {
+                string file = Path.Combine(DataDir, "session.bin");
+                byte[] enc = ProtectedData.Protect(Encoding.UTF8.GetBytes(cookie), null, DataProtectionScope.CurrentUser);
+                File.WriteAllBytes(file, enc);
+                _secureCookie = cookie;
+                Log("cookie saved (dpapi)");
+            }
+            catch (Exception ex)
+            {
+                Log("cookie save failed: " + ex.Message);
+            }
+        }
+
         private static string _dataDir;
 
         private static string DataDir
@@ -165,6 +202,8 @@ namespace FanqieReader
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
             psi.EnvironmentVariables["FQ_DATA_DIR"] = DataDir;
+            if (!string.IsNullOrEmpty(_token)) psi.EnvironmentVariables["FQ_TOKEN"] = _token;
+            if (!string.IsNullOrEmpty(_secureCookie)) psi.EnvironmentVariables["FQ_COOKIE"] = _secureCookie;
             _node = Process.Start(psi);
             Log("node started pid=" + (_node == null ? "null" : _node.Id.ToString()) + " port=" + _port);
         }
@@ -195,6 +234,7 @@ namespace FanqieReader
                     var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + _port + "/api/ping");
                     request.Timeout = 800;
                     request.Proxy = null;
+                    if (!string.IsNullOrEmpty(_token)) request.Headers["X-FQ-Token"] = _token;
                     using (var response = (HttpWebResponse)request.GetResponse())
                     {
                         if (response.StatusCode == HttpStatusCode.OK)
@@ -538,7 +578,9 @@ namespace FanqieReader
                 {
                     string body = reader.ReadToEnd();
                     Log("login result: " + body.Substring(0, Math.Min(120, body.Length)));
-                    return body.IndexOf("\"ok\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool ok = body.IndexOf("\"ok\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (ok) SaveSecureCookie(cookie);
+                    return ok;
                 }
             }
             catch (Exception ex)
@@ -554,6 +596,8 @@ namespace FanqieReader
             {
                 Log("StartAsync begin");
                 CreateSynth();
+                _token = Guid.NewGuid().ToString("N");
+                LoadSecureCookie();
                 StartNode();
                 bool ready = await System.Threading.Tasks.Task.Run(delegate { return WaitForServer(25000); });
                 Log("server ready=" + ready);

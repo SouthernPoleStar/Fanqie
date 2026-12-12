@@ -7,8 +7,20 @@ $dist = Join-Path $root 'dist'
 $app = Join-Path $dist 'app'
 $lib = Join-Path $dist 'lib'
 
-$node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-plugin-desktop-primary-runtime\dependencies\node\bin\node.exe'
-$wv2 = Join-Path $env:TEMP 'wv2'
+$node = $env:FQ_NODE
+if (-not $node) {
+  $cmd = Get-Command node -ErrorAction SilentlyContinue
+  if ($cmd) { $node = $cmd.Source }
+}
+if (-not $node) { throw '未找到 node.exe：请安装 Node.js 或设置环境变量 FQ_NODE' }
+$wv2 = $env:FQ_WV2
+if (-not $wv2) {
+  $local = Join-Path $root 'tools\wv2'
+  if (Test-Path $local) { $wv2 = $local } else { $wv2 = Join-Path $env:TEMP 'wv2' }
+}
+if (-not (Test-Path "$wv2\lib\net462\Microsoft.Web.WebView2.Core.dll")) {
+  throw '缺少 WebView2 SDK：请设置 FQ_WV2 指向解压后的 NuGet 包，或放到 tools\wv2'
+}
 
 Write-Host '清理 dist ...'
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
@@ -26,7 +38,8 @@ Copy-Item "$root\node_modules\opentype.js" "$app\node_modules\opentype.js" -Recu
 
 Write-Host '复制 Python 引擎 ...'
 Copy-Item "$root\engine" "$app\engine" -Recurse
-$pyZip = Join-Path $root 'tools\python-embed.zip'
+$pyZip = $env:FQ_PYEMBED
+if (-not $pyZip) { $pyZip = Join-Path $root 'tools\python-embed.zip' }
 if (Test-Path $pyZip) {
   if (Test-Path "$app\python") { Remove-Item "$app\python" -Recurse -Force }
   Expand-Archive -Path $pyZip -DestinationPath "$app\python" -Force
@@ -45,7 +58,8 @@ Copy-Item "$wv2\lib\net462\Microsoft.Web.WebView2.WinForms.dll" $dist
 
 Write-Host '编译 C# 外壳 ...'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$speech = 'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.Speech\v4.0_4.0.0.0__31bf3856ad364e35\System.Speech.dll'
+$speech = Get-ChildItem (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\System.Speech') -Filter 'System.Speech.dll' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+if (-not $speech) { throw '未找到 System.Speech.dll（.NET Framework 4.x）' }
 & $csc /nologo /target:winexe /platform:x64 /optimize+ `
   "/out:$dist\FanqieReader.exe" `
   "/win32icon:$root\build\icon.ico" `
@@ -53,7 +67,7 @@ $speech = 'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.Speech\v4.0_4.0.0.0
   "/r:$lib\Microsoft.Web.WebView2.Core.dll" `
   "/r:$lib\Microsoft.Web.WebView2.WinForms.dll" `
   "/r:$speech" `
-  "/r:System.dll" "/r:System.Core.dll" "/r:System.Windows.Forms.dll" "/r:System.Drawing.dll" `
+  "/r:System.Security.dll" "/r:System.dll" "/r:System.Core.dll" "/r:System.Windows.Forms.dll" "/r:System.Drawing.dll" `
   "$root\host\Program.cs"
 if (-not (Test-Path "$dist\FanqieReader.exe")) { throw '编译失败' }
 
