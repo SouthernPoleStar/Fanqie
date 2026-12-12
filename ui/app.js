@@ -878,6 +878,199 @@ window.__onComic = function (itemId, urls) {
   pages.innerHTML = list.map(function (u) { return '<img src="' + esc(u) + '" loading="lazy" alt="" />'; }).join('');
 };
 
+
+/* ================== 更多菜单 / 导出 / 导入 ================== */
+
+function closeCtx() {
+  const m = $('#ctx-menu');
+  if (m) m.classList.add('hidden');
+}
+
+function showCtx(x, y, items) {
+  const m = $('#ctx-menu');
+  m.innerHTML = items.map(function (it, i) {
+    return '<button class="ctx-item' + (it.danger ? ' danger' : '') + '" data-i="' + i + '">' + esc(it.label) + '</button>';
+  }).join('');
+  m.classList.remove('hidden');
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  m.onclick = function (e) {
+    const b = e.target.closest('.ctx-item');
+    if (!b) return;
+    const it = items[Number(b.dataset.i)];
+    closeCtx();
+    if (it && it.action) it.action();
+  };
+}
+
+function openMoreMenu(anchor) {
+  const book = state.book;
+  if (!book) return;
+  const r = anchor.getBoundingClientRect();
+  showCtx(r.left, r.bottom + 6, [
+    { label: '书评', action: function () { if (book.local) return toast('本地书没有书评'); openComments('book', book.bookId); } },
+    { label: '缓存离线', action: function () { startExport(true); } },
+    { label: '加入官方书架', action: function () { toast('需要在「登录」后由官方接口同步，当前版本暂未支持'); } },
+    { label: '下载封面', action: downloadCover },
+    { label: '编辑简介', action: editAbstract },
+    { label: '复制 ID', action: function () { copyText(book.bookId); } },
+    { label: '下载 TXT / EPUB', action: function () { openExportModal(); } },
+    { label: '清理本书', danger: true, action: removeBook },
+  ]);
+}
+
+function copyText(t) {
+  try {
+    navigator.clipboard.writeText(t);
+    toast('已复制：' + t);
+  } catch (e) {
+    toast('复制失败');
+  }
+}
+
+function downloadCover() {
+  const book = state.book;
+  if (!book || !book.cover) return toast('这本书没有封面');
+  state.pendingCover = book.cover;
+  const b = bridge();
+  if (!b) return toast('需要在客户端里使用');
+  b.postMessage('picksave|' + (book.title || 'cover') + '.jpg');
+}
+
+window.__onPickSave = function (p) {
+  if (!p) return;
+  api('/api/book/save-cover', { method: 'POST', body: JSON.stringify({ url: state.pendingCover, path: p }) })
+    .then(function () { toast('封面已保存：' + p); })
+    .catch(function (e) { toast(e.message); });
+};
+
+function editAbstract() {
+  const book = state.book;
+  const cur = book.abstract || '';
+  const v = prompt('编辑简介（只保存在本机）', cur);
+  if (v == null) return;
+  state.store.overrides = state.store.overrides || {};
+  state.store.overrides[book.bookId] = v;
+  persist();
+  $('#book-abstract').textContent = v;
+  toast('已保存');
+}
+
+function removeBook() {
+  const book = state.book;
+  if (!confirm('从书架移除《' + book.title + '》？离线缓存不会自动删除。')) return;
+  state.store.shelf = (state.store.shelf || []).filter(function (b) { return String(b.bookId) !== String(book.bookId); });
+  delete (state.store.progress || {})[book.bookId];
+  persist();
+  renderShelf();
+  show('home');
+  toast('已清理');
+}
+
+window.__onPickOpen = async function (p) {
+  if (!p) return;
+  try {
+    const r = await api('/api/import', { method: 'POST', body: JSON.stringify({ path: p }) });
+    const b = r.book;
+    b.cover = b.cover || '';
+    state.store.shelf = state.store.shelf || [];
+    if (!state.store.shelf.some(function (x) { return x.bookId === b.bookId; })) state.store.shelf.unshift(b);
+    persist();
+    renderShelf();
+    toast('已导入《' + b.title + '》，共 ' + b.chapters + ' 章');
+  } catch (e) {
+    toast(e.message);
+  }
+};
+
+/* ---- 导出 ---- */
+
+function openExportModal() {
+  const book = state.book;
+  if (!book) return;
+  state.exportFormat = 'txt';
+  $('#export-name').value = book.title;
+  $('#export-from').value = '';
+  $('#export-to').value = '';
+  $('#export-comments').checked = false;
+  $('#export-dir').value = state.exportDir || '';
+  $('#export-progress').classList.add('hidden');
+  $('#export-format button').forEach(function (b) { b.classList.toggle('active', b.dataset.format === 'txt'); });
+  $('#mobile-export') || null;
+  $('#modal-export').classList.remove('hidden');
+  updateExportSummary();
+}
+
+function updateExportSummary() {
+  const fmt = (state.exportFormat || 'txt').toUpperCase();
+  const from = Number($('#export-from').value) || 0;
+  const to = Number($('#export-to').value) || 0;
+  const range = from || to ? ('第 ' + (from || 1) + ' - ' + (to || '末尾') + ' 章') : '全本';
+  $('#export-summary').textContent = fmt + ' · ' + range;
+}
+
+async function startExport(silent) {
+  const book = state.book;
+  if (!book) return;
+  if (!silent && $('#modal-export').classList.contains('hidden')) openExportModal();
+  const dir = $('#export-dir').value.trim();
+  const name = $('#export-name').value.trim() || book.title;
+  const payload = {
+    bookId: book.bookId,
+    format: state.exportFormat || 'txt',
+    dir: dir,
+    filename: name,
+    from: Number($('#export-from').value) || 1,
+    to: Number($('#export-to').value) || 0,
+    comments: $('#export-comments').checked,
+  };
+  if (silent) { payload.dir = ''; payload.filename = name + '-offline'; }
+  try {
+    const r = await api('/api/export', { method: 'POST', body: JSON.stringify(payload) });
+    if (silent) { toast('开始缓存离线…'); }
+    pollExport(r.id, silent);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function pollExport(id, silent) {
+  const bar = $('#export-bar');
+  const status = $('#export-status');
+  const wrap = $('#export-progress');
+  if (!silent) wrap.classList.remove('hidden');
+  const timer = setInterval(async function () {
+    try {
+      const r = await api('/api/export/status?id=' + encodeURIComponent(id));
+      const j = r.job;
+      const pct = j.total ? Math.round(j.done * 100 / j.total) : 0;
+      if (bar) bar.style.width = pct + '%';
+      if (status) status.textContent = j.state === 'done' ? '完成' : (j.done + ' / ' + (j.total || '?') + ' 章');
+      if (j.state === 'done') {
+        clearInterval(timer);
+        state.store.exports = state.store.exports || [];
+        state.store.exports.unshift({ bookId: state.book.bookId, path: j.path, at: Date.now() });
+        persist();
+        if (!silent) { $('#modal-export').classList.add('hidden'); }
+        toast('已导出：' + j.path);
+      } else if (j.state === 'error') {
+        clearInterval(timer);
+        toast('导出失败：' + j.error);
+      }
+    } catch (e) {
+      clearInterval(timer);
+      toast(e.message);
+    }
+  }, 800);
+}
+
+window.__onPickDir = function (p) {
+  if (!p) return;
+  $('#export-dir').value = p;
+  state.exportDir = p;
+};
+
 /* ================== 事件 ================== */
 
 function bind() {
@@ -898,6 +1091,31 @@ function bind() {
   });
 
   // 书架 / 榜单 / 搜索结果 点击
+  $('#btn-import-file').addEventListener('click', function () {
+    const b = bridge();
+    if (!b) return toast('导入需要在客户端里使用');
+    b.postMessage('pickopen');
+  });
+  $('#btn-more').addEventListener('click', function (e) { openMoreMenu(e.currentTarget); });
+  $('#btn-pick-dir').addEventListener('click', function () {
+    const b = bridge();
+    if (!b) return toast('需要在客户端里使用');
+    b.postMessage('pickdir');
+  });
+  $('#btn-export-cancel').addEventListener('click', function () { $('#modal-export').classList.add('hidden'); });
+  $('#btn-export-start').addEventListener('click', function () { startExport(false); });
+  $('#export-format').addEventListener('click', function (e) {
+    const b = e.target.closest('button[data-format]');
+    if (!b) return;
+    state.exportFormat = b.dataset.format;
+    $('#export-format button').forEach(function (x) { x.classList.toggle('active', x === b); });
+    updateExportSummary();
+  });
+  ['#export-from', '#export-to'].forEach(function (s) { $(s).addEventListener('input', updateExportSummary); });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#ctx-menu') && !e.target.closest('#btn-more')) closeCtx();
+  });
+
   document.body.addEventListener('click', (e) => {
     const comicCh = e.target.closest('.chip-comic');
     if (comicCh) return loadComicChapter(state.comic && state.comic.bookId, comicCh.dataset.item);
@@ -929,7 +1147,7 @@ function bind() {
     b.postMessage('checkupdate');
     toast('正在检查更新…');
   });
-  $('#btn-more').addEventListener('click', () => doSearch(state.search.kw, true));
+  // placeholder('click', () => doSearch(state.search.kw, true));
   $('#comic-btn').addEventListener('click', () => openComic($('#comic-input').value));
   $('#comic-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') openComic(e.target.value); });
 

@@ -8,9 +8,9 @@
 
 仓库只放源码，二进制产物统一发在 [Releases](https://github.com/SouthernPoleStar/Fanqie/releases)：
 
-- 安装版（推荐）：[FanqieReader-1.2.1-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.2.1/FanqieReader-1.2.1-setup.exe)
+- 安装版（推荐）：[FanqieReader-1.3.0-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.3.0/FanqieReader-1.3.0-setup.exe)
   装到 `C:\Program Files (x86)\FanqieReader`，带开始菜单/桌面快捷方式，控制面板可卸载
-- 免安装版：[FanqieReader-1.2.1-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.2.1/FanqieReader-1.2.1-portable.zip)
+- 免安装版：[FanqieReader-1.3.0-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.3.0/FanqieReader-1.3.0-portable.zip)
   解压后直接运行 `FanqieReader.exe`
 
 > 未签名，Windows 会提示「未知发布者」；运行时需要 WebView2（Win11 自带）。
@@ -24,6 +24,10 @@
 - **错误提示可操作**：接口失败会带上 `hint`（如「设备被限流，等 30 秒重试」「引擎未启动，检查 app\\python」），界面直接展示，而不是只显示「加载失败」
 
 ## 功能
+
+- **下载 / 导出**：TXT / EPUB，可选保存目录、文件名、章节范围与段评；异步任务带进度
+- **导入**：书架「导入 TXT / EPUB」，导入后作为本地书阅读
+- **书籍更多菜单**：书评 / 缓存离线 / 下载封面 / 编辑简介 / 复制 ID / 下载 TXT、EPUB / 清理本书
 
 - **自动更新**：启动时检查 GitHub Releases，发现新版本弹窗提示，一键下载并拉起安装程序；带 `Must.be.updated` 的版本强制更新（不可取消）
 
@@ -81,7 +85,7 @@ tools/                  构建脚本
 python tools/make-icon.py
 # 3) 打包程序目录（产出 dist/ 与免安装 zip）
 powershell -ExecutionPolicy Bypass -File tools/build.ps1
-# 4) 打安装包（产出 dist/番茄阅读器-1.2.1-setup.exe）
+# 4) 打安装包（产出 dist/番茄阅读器-1.3.0-setup.exe）
 powershell -ExecutionPolicy Bypass -File tools/build-setup.ps1
 ```
 

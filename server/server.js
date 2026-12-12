@@ -6,6 +6,7 @@ const path = require('path');
 const url = require('url');
 
 const fq = require('../src/fanqie');
+const lib = require('./export');
 const { Store } = require('../src/store');
 const { Engine } = require('../src/engine');
 
@@ -427,6 +428,63 @@ async function comicChapter(itemId, bookId) {
   return { itemId, images };
 }
 
+/* ---------------- 导出任务 ---------------- */
+
+const EXPORT_JOBS = new Map();
+
+async function runExport(job) {
+  let toc = [];
+  if (job.bookId.startsWith('local-')) {
+    const local = lib.loadLocal(DATA_DIR, job.bookId);
+    toc = (local.chapters || []).map((c) => ({ itemId: c.itemId, title: c.title }));
+  } else {
+    toc = await fq.bookToc(job.bookId);
+  }
+  const from = Math.max(1, job.from);
+  const to = job.to > 0 ? Math.min(toc.length, job.to) : toc.length;
+  const list = toc.slice(from - 1, to);
+  job.total = list.length;
+
+  const chapters = [];
+  for (const ch of list) {
+    let text = '';
+    if (job.bookId.startsWith('local-')) {
+      const local = lib.loadLocal(DATA_DIR, job.bookId);
+      const c = (local.chapters || []).find((x) => x.itemId === ch.itemId);
+      text = (c && c.text) || '';
+    } else {
+      try {
+        const c = await chapterViaEngine(job.bookId, ch.itemId);
+        text = c ? (c.paragraphs ? c.paragraphs.join('\n') : (c.text || '')) : '';
+      } catch (e) { text = ''; }
+      if (!text) {
+        try {
+          const c2 = await fq.getChapter(ch.itemId, DATA_DIR);
+          text = c2 ? (c2.paragraphs ? c2.paragraphs.join('\n') : (c2.text || '')) : '';
+        } catch (e2) { text = ''; }
+      }
+      if (!text) text = '（本章获取失败，可能需要在客户端登录或该章为付费内容）';
+    }
+    chapters.push({ title: ch.title, text });
+    job.done++;
+  }
+
+  fs.mkdirSync(job.dir, { recursive: true });
+  if (job.format === 'epub') {
+    const buf = lib.buildEpub({ bookId: job.bookId, title: job.name, author: '' }, chapters);
+    job.path = path.join(job.dir, job.name + '.epub');
+    fs.writeFileSync(job.path, buf);
+  } else {
+    const parts = [job.name, ''];
+    for (const c of chapters) {
+      parts.push('', '='.repeat(24), c.title, '='.repeat(24), '', c.text || '');
+    }
+    job.path = path.join(job.dir, job.name + '.txt');
+    fs.writeFileSync(job.path, parts.join('\n'), 'utf8');
+  }
+  job.state = 'done';
+}
+
 /* ---------------- 路由 ---------------- */
 
 const server = http.createServer(async (req, res) => {
@@ -459,6 +517,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, { ok: true, list: books });
     }
 
+    if (pathname === '/api/book' && String(parsed.query.id || '').startsWith('local-')) {
+      const local = lib.loadLocal(DATA_DIR, String(parsed.query.id));
+      if (!local) return sendJson(res, { ok: false, error: '本地书不存在' }, 404);
+      return sendJson(res, { ok: true, book: { bookId: local.bookId, title: local.title, author: local.author, abstract: local.abstract, cover: local.cover || '', chapters: (local.chapters || []).length, local: true } });
+    }
+
     if (pathname === '/api/book') {      const id = (parsed.query.id || '').trim();
       const info = await fq.bookInfo(id);
       return sendJson(res, { ok: true, book: info });
@@ -468,6 +532,20 @@ const server = http.createServer(async (req, res) => {
       const id = (parsed.query.id || '').trim();
       const chapters = await fq.bookToc(id);
       return sendJson(res, { ok: true, chapters });
+    }
+
+    if (pathname === '/api/chapter' && String(parsed.query.book || '').startsWith('local-')) {
+      const local = lib.loadLocal(DATA_DIR, String(parsed.query.book));
+      if (!local) return sendJson(res, { ok: false, error: '本地书不存在' }, 404);
+      const ch = (local.chapters || []).find((c) => c.itemId === parsed.query.item) || (local.chapters || [])[Number(parsed.query.item)] || null;
+      if (!ch) return sendJson(res, { ok: false, error: '章节不存在' }, 404);
+      return sendJson(res, { ok: true, chapter: { title: ch.title, text: ch.text }, source: 'local' });
+    }
+
+    if (pathname === '/api/toc' && String(parsed.query.id || '').startsWith('local-')) {
+      const local = lib.loadLocal(DATA_DIR, String(parsed.query.id));
+      if (!local) return sendJson(res, { ok: false, error: '本地书不存在' }, 404);
+      return sendJson(res, { ok: true, chapters: (local.chapters || []).map((c) => ({ itemId: c.itemId, title: c.title })) });
     }
 
     if (pathname === '/api/chapter') {
@@ -545,6 +623,76 @@ const server = http.createServer(async (req, res) => {
       if (!item) return sendJson(res, { ok: false, error: '缺少章节' }, 400);
       const data = await comicChapter(item, book);
       return sendJson(res, { ok: true, ...data });
+    }
+
+    /* ---------------- 导出 / 导入 / 本地书 ---------------- */
+
+    if (pathname === '/api/export' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.bookId) return sendJson(res, { ok: false, error: '缺少书籍 ID' }, 400);
+      const dir = body.dir || path.join(DATA_DIR, 'exports');
+      const name = String(body.filename || 'book').replace(/[\\/:*?"<>|]/g, '_');
+      const job = {
+        id: 'job' + Date.now(),
+        bookId: String(body.bookId),
+        format: body.format === 'epub' ? 'epub' : 'txt',
+        dir, name,
+        from: Number(body.from) || 1,
+        to: Number(body.to) || 0,
+        comments: Boolean(body.comments),
+        done: 0, total: 0, state: 'running', error: '', path: '',
+      };
+      EXPORT_JOBS.set(job.id, job);
+      runExport(job).catch((e) => { job.state = 'error'; job.error = e.message; });
+      return sendJson(res, { ok: true, id: job.id });
+    }
+
+    if (pathname === '/api/export/status') {
+      const job = EXPORT_JOBS.get(parsed.query.id);
+      if (!job) return sendJson(res, { ok: false, error: '任务不存在' }, 404);
+      return sendJson(res, { ok: true, job: { id: job.id, done: job.done, total: job.total, state: job.state, error: job.error, path: job.path } });
+    }
+
+    if (pathname === '/api/import' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.path) return sendJson(res, { ok: false, error: '缺少文件路径' }, 400);
+      try {
+        const buf = fs.readFileSync(body.path);
+        const ext = path.extname(body.path).toLowerCase();
+        let book;
+        if (ext === '.epub') {
+          const r = lib.parseEpub(buf);
+          book = { title: r.title, author: r.author, chapters: r.chapters, abstract: '本地导入（EPUB）' };
+        } else {
+          const text = buf.toString('utf8');
+          book = { title: path.basename(body.path, ext), author: '', chapters: lib.splitTxt(text), abstract: '本地导入（TXT）' };
+        }
+        const id = 'local-' + Date.now().toString(36);
+        const full = {
+          bookId: id, title: book.title, author: book.author, abstract: book.abstract,
+          cover: '', local: true,
+          chapters: book.chapters.map((c, i) => ({ itemId: 'c' + (i + 1), title: c.title, text: c.text })),
+        };
+        lib.saveLocal(DATA_DIR, full);
+        return sendJson(res, { ok: true, book: { bookId: id, title: full.title, author: full.author, abstract: full.abstract, cover: '', chapters: full.chapters.length, local: true } });
+      } catch (e) {
+        return sendJson(res, { ok: false, error: '导入失败', hint: e.message }, 400);
+      }
+    }
+
+    if (pathname === '/api/local') {
+      return sendJson(res, { ok: true, books: lib.listLocal(DATA_DIR) });
+    }
+
+    if (pathname === '/api/book/save-cover' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        const r = await fq.httpGet(body.url, { headers: { Referer: 'https://fanqienovel.com/' } });
+        fs.writeFileSync(body.path, r.raw || r.body);
+        return sendJson(res, { ok: true, path: body.path });
+      } catch (e) {
+        return sendJson(res, { ok: false, error: '封面保存失败', hint: e.message }, 400);
+      }
     }
 
     if (pathname === '/api/state') {

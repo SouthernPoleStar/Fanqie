@@ -415,7 +415,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.2.1";
+        private const string AppVersion = "1.3.0";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -1046,6 +1046,73 @@ namespace FanqieReader
             catch (Exception ex) { Log("chrome wire failed: " + ex.Message); }
         }
 
+
+        /* ---------------- 文件对话框（目录 / 打开 / 保存） ---------------- */
+
+        private static void WireFiles(Form form, WebView2 webView)
+        {
+            try
+            {
+                webView.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string msg = null;
+                    try { msg = e.TryGetWebMessageAsString(); }
+                    catch (Exception) { return; }
+                    if (string.IsNullOrEmpty(msg)) return;
+
+                    if (msg == "pickdir")
+                    {
+                        var dlg = new FolderBrowserDialog();
+                        dlg.Description = "选择保存目录";
+                        dlg.ShowNewFolderButton = true;
+                        if (dlg.ShowDialog(form) == DialogResult.OK)
+                        {
+                            string p2 = dlg.SelectedPath.Replace("\\", "/");
+                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickDir && window.__onPickDir(" + Quote(p2) + ")");
+                        }
+                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickDir && window.__onPickDir('')");
+                        return;
+                    }
+
+                    if (msg == "pickopen")
+                    {
+                        var dlg = new OpenFileDialog();
+                        dlg.Title = "导入 TXT / EPUB";
+                        dlg.Filter = "电子书 (*.txt;*.epub)|*.txt;*.epub|文本文件 (*.txt)|*.txt|EPUB (*.epub)|*.epub";
+                        if (dlg.ShowDialog(form) == DialogResult.OK)
+                        {
+                            string p2 = dlg.FileName.Replace("\\", "/");
+                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen(" + Quote(p2) + ")");
+                        }
+                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen('')");
+                        return;
+                    }
+
+                    if (msg.StartsWith("picksave|"))
+                    {
+                        string def = msg.Substring(9);
+                        var dlg = new SaveFileDialog();
+                        dlg.Title = "保存文件";
+                        dlg.FileName = def;
+                        dlg.Filter = "图片 (*.jpg)|*.jpg|所有文件 (*.*)|*.*";
+                        if (dlg.ShowDialog(form) == DialogResult.OK)
+                        {
+                            string p2 = dlg.FileName.Replace("\\", "/");
+                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave(" + Quote(p2) + ")");
+                        }
+                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave('')");
+                        return;
+                    }
+                };
+            }
+            catch (Exception ex) { Log("files wire failed: " + ex.Message); }
+        }
+
+        private static string Quote(string s)
+        {
+            return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
         private static void WireTts(Form form, WebView2 webView)
         {
             try
@@ -1405,6 +1472,7 @@ namespace FanqieReader
                 WireComic(form, webView);
                 WireUpdate(form, webView);
                 WireChrome(form, webView);
+                WireFiles(form, webView);
             }
             catch (Exception ex)
             {

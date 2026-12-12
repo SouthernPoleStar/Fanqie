@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force -Path $app, $lib, "$app\runtime", "$app\serv
 
 Write-Host '复制运行文件 ...'
 Copy-Item $node "$app\runtime\node.exe"
-Copy-Item "$root\server\server.js" "$app\server\server.js"
+Copy-Item "$root\server\*" "$app\server\" -Recurse
 Copy-Item "$root\src\fanqie.js" "$app\src\fanqie.js"
 Copy-Item "$root\src\store.js" "$app\src\store.js"
 Copy-Item "$root\src\engine.js" "$app\src\engine.js"

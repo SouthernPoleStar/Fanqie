@@ -74,6 +74,7 @@
             <p class="sub" id="home-sub">在电脑上，安静地看番茄</p>
           </div>
           <div class="head-actions">
+            <button class="btn ghost" id="btn-import-file">导入 TXT / EPUB</button>
             <button class="btn ghost" id="btn-import">粘贴链接 / ID</button>
           </div>
         </header>
@@ -212,7 +213,8 @@
             <div class="book-hero-actions">
               <button class="btn primary" id="btn-read">开始阅读</button>
               <button class="btn" id="btn-add-shelf">加入书架</button>
-              <button class="btn" id="btn-book-comments">评论</button>
+              <button class="btn" id="btn-book-comments">书评</button>
+              <button class="btn ghost" id="btn-more">更多</button>
             </div>
           </div>
         </div>
@@ -329,5 +331,62 @@
   </div>
 
   <script src="app.js"></script>
+
+  <div class="ctx-menu hidden" id="ctx-menu"></div>
+
+  <div class="modal hidden" id="modal-export">
+    <div class="modal-box export-box">
+      <div class="export-head">
+        <h3>下载选项</h3>
+        <span class="sub" id="export-summary">TXT · 全本</span>
+      </div>
+
+      <div class="exp-row">
+        <label>保存目录</label>
+        <div class="exp-line">
+          <button class="btn" id="btn-pick-dir">选择目录</button>
+          <input id="export-dir" type="text" placeholder="默认保存到数据目录的 exports 下" />
+        </div>
+      </div>
+
+      <div class="exp-row">
+        <label>导出格式</label>
+        <div class="seg" id="export-format">
+          <button data-format="txt">TXT</button>
+          <button data-format="epub">EPUB</button>
+        </div>
+      </div>
+
+      <div class="exp-row">
+        <label>文件名</label>
+        <input id="export-name" type="text" />
+        <p class="hint" id="export-ext">扩展名会自动加上</p>
+      </div>
+
+      <div class="exp-row exp-inline">
+        <label>包含段评</label>
+        <input type="checkbox" id="export-comments" class="switch" />
+      </div>
+
+      <div class="exp-row">
+        <label>下载章节范围（留空 = 全本）</label>
+        <div class="exp-line">
+          <input id="export-from" type="number" min="1" placeholder="起始章节" />
+          <span class="sep">至</span>
+          <input id="export-to" type="number" min="1" placeholder="结束章节" />
+        </div>
+      </div>
+
+      <div class="exp-progress hidden" id="export-progress">
+        <div class="exp-bar"><i id="export-bar"></i></div>
+        <span id="export-status">准备中…</span>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn ghost" id="btn-export-cancel">取消</button>
+        <button class="btn primary" id="btn-export-start">开始下载</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
