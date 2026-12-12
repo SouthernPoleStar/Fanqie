@@ -38,9 +38,17 @@ function splitText(text, limit) {
 }
 
 async function baidu(text, rate) {
-  const spd = Math.min(9, Math.max(1, Math.round(5 * (rate || 1))));
+  const spd = Math.min(7, Math.max(2, Math.round(5 * (rate || 1))));
   const parts = [];
-  for (const c of splitText(text, 90)) parts.push(await fetchChunk(c, spd));
+  for (const c of splitText(text, 90)) {
+    let buf = await fetchChunk(c, spd);
+    if (!buf || buf.length < 800) {
+      // 语速参数不被接受时会返回空包，退回默认语速再试
+      buf = await fetchChunk(c, 5);
+    }
+    if (!buf || buf.length < 200) throw new Error('TTS 返回空音频');
+    parts.push(buf);
+  }
   return Buffer.concat(parts);
 }
 
