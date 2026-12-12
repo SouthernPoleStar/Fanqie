@@ -293,6 +293,32 @@ let rankCache = { at: 0, books: [] };
 
 async function rankBooks(limit = 12) {
   if (Date.now() - rankCache.at < 10 * 60 * 1000 && rankCache.books.length) return rankCache.books;
+
+  // 先用官方榜单接口取「推荐榜」，拿不到再退回抓网页
+  try {
+    const res = await fq.httpGet('https://fanqienovel.com/api/rank/list?rank_type=1&category_id=0', {
+      headers: { Accept: 'application/json', Referer: 'https://fanqienovel.com/rank' },
+    });
+    const j = JSON.parse(res.body);
+    const list = ((j.data && j.data.list) || []).slice(0, limit);
+    const books = list.map((b) => ({
+      bookId: String(b.bookId || ''),
+      title: b.bookName || '',
+      author: b.author || '',
+      cover: fixCover(b.thumbUri || b.thumbUrl || b.cover || ''),
+      category: b.category || b.categoryV2 || '',
+      words: Number(b.wordNumber) || 0,
+      score: b.score || '',
+      abstract: b.abstract || '',
+    })).filter((b) => b.bookId && b.title);
+    if (books.length) {
+      rankCache = { at: Date.now(), books };
+      return books;
+    }
+  } catch (e) {
+    /* 落到网页兜底 */
+  }
+
   const res = await fq.httpGet('https://fanqienovel.com/rank');
   const ids = [];
   const re = /\/page\/(\d{10,25})/g;
