@@ -133,7 +133,7 @@ function initTitleBar() {
     if (e.target.closest('.tb-btn')) return;
     if (br) br.postMessage('win|max');
   });
-  $('.tb-btn').forEach(function (b) {
+  $$('.tb-btn').forEach(function (b) {
     b.addEventListener('click', function () {
       if (!br) return;
       br.postMessage('win|' + b.dataset.win);
@@ -333,6 +333,7 @@ function renderResults() {
 
 async function openBook(bookId) {
   show('book');
+  $('#view-book').dataset.book = String(bookId || '');
   $('#book-title').textContent = '加载中…';
   $('#book-author').textContent = '';
   $('#book-tags').innerHTML = '';
@@ -996,7 +997,7 @@ function openExportModal() {
   $('#export-comments').checked = false;
   $('#export-dir').value = state.exportDir || '';
   $('#export-progress').classList.add('hidden');
-  $('#export-format button').forEach(function (b) { b.classList.toggle('active', b.dataset.format === 'txt'); });
+  $$('#export-format button').forEach(function (b) { b.classList.toggle('active', b.dataset.format === 'txt'); });
   $('#mobile-export') || null;
   $('#modal-export').classList.remove('hidden');
   updateExportSummary();
@@ -1108,7 +1109,7 @@ function bind() {
     const b = e.target.closest('button[data-format]');
     if (!b) return;
     state.exportFormat = b.dataset.format;
-    $('#export-format button').forEach(function (x) { x.classList.toggle('active', x === b); });
+    $$('#export-format button').forEach(function (x) { x.classList.toggle('active', x === b); });
     updateExportSummary();
   });
   ['#export-from', '#export-to'].forEach(function (s) { $(s).addEventListener('input', updateExportSummary); });
@@ -1306,4 +1307,4 @@ async function init() {
   }
 }
 
-init();
+init().catch(function(e){ window.__initErr = 'init: ' + e.message; document.title = 'INITERR ' + e.message; });
