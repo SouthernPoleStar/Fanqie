@@ -8,6 +8,18 @@
   <link rel="stylesheet" href="animations.css" />
 </head>
 <body class="theme-dark">
+  <div class="titlebar" id="titlebar">
+    <div class="tb-left">
+      <div class="tb-logo">番</div>
+      <span class="tb-title">番茄阅读器</span>
+    </div>
+    <div class="tb-btns">
+      <button class="tb-btn" data-win="min" title="最小化"><svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg></button>
+      <button class="tb-btn" data-win="max" title="最大化"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg></button>
+      <button class="tb-btn close" data-win="close" title="关闭"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+    </div>
+  </div>
+
   <div class="app" id="app">
     <!-- 侧边栏 -->
     <aside class="sidebar">

@@ -71,7 +71,7 @@ namespace FanqieReader
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
-                var form = new Form();
+                var form = new MainForm();
                 form.AutoScaleMode = AutoScaleMode.None;
                 form.Text = "番茄阅读器";
                 var wa = Screen.PrimaryScreen.WorkingArea;
@@ -79,11 +79,11 @@ namespace FanqieReader
                 form.Height = Math.Min(860, Math.Max(600, wa.Height - 80));
                 form.MinimumSize = new System.Drawing.Size(900, 600);
                 form.StartPosition = FormStartPosition.CenterScreen;
-                form.BackColor = System.Drawing.Color.FromArgb(250, 247, 242);
+                form.BackColor = System.Drawing.Color.FromArgb(20, 23, 27);
 
                 var webView = new WebView2();
-                webView.Dock = DockStyle.Fill;
-                form.Controls.Add(webView);
+                webView.Dock = DockStyle.None;
+                form.SetContent(webView);
                 Log("controls ready");
 
                 form.Shown += delegate { StartAsync(form, webView); };
@@ -415,7 +415,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.2.0";
+        private const string AppVersion = "1.2.1";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -1013,6 +1013,39 @@ namespace FanqieReader
             }
         }
 
+        private static void WireChrome(Form form, WebView2 webView)
+        {
+            var mf = form as MainForm;
+            if (mf == null) return;
+            try
+            {
+                webView.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    string msg = null;
+                    try { msg = e.TryGetWebMessageAsString(); }
+                    catch (Exception) { return; }
+                    if (msg == "drag") { mf.DragMove(); return; }
+                    if (msg == "win|min") { mf.WindowState = FormWindowState.Minimized; return; }
+                    if (msg == "win|max") { mf.WindowState = mf.WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; return; }
+                    if (msg == "win|close") { mf.Close(); return; }
+                    if (string.IsNullOrEmpty(msg) || !msg.StartsWith("chrome|")) return;
+                    string hex = msg.Substring(7).Trim();
+                    try
+                    {
+                        int r = Convert.ToInt32(hex.Substring(1, 2), 16);
+                        int g = Convert.ToInt32(hex.Substring(3, 2), 16);
+                        int b = Convert.ToInt32(hex.Substring(5, 2), 16);
+                        var bg = System.Drawing.Color.FromArgb(r, g, b);
+                        bool dark = (r + g + b) < 3 * 140;
+                        var fg = dark ? System.Drawing.Color.FromArgb(233, 230, 223) : System.Drawing.Color.FromArgb(40, 42, 48);
+                        mf.BackColor = bg;
+                    }
+                    catch (Exception) { }
+                };
+            }
+            catch (Exception ex) { Log("chrome wire failed: " + ex.Message); }
+        }
+
         private static void WireTts(Form form, WebView2 webView)
         {
             try
@@ -1371,6 +1404,7 @@ namespace FanqieReader
                 WireLogin(form, webView);
                 WireComic(form, webView);
                 WireUpdate(form, webView);
+                WireChrome(form, webView);
             }
             catch (Exception ex)
             {

@@ -120,6 +120,39 @@ function toggleShelf() {
 
 /* ================== 视图 ================== */
 
+function initTitleBar() {
+  const bar = document.getElementById('titlebar');
+  if (!bar) return;
+  const br = bridge();
+  bar.addEventListener('mousedown', function (e) {
+    if (e.target.closest('.tb-btn')) return;
+    if (e.button !== 0) return;
+    if (br) br.postMessage('drag');
+  });
+  bar.addEventListener('dblclick', function (e) {
+    if (e.target.closest('.tb-btn')) return;
+    if (br) br.postMessage('win|max');
+  });
+  $('.tb-btn').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!br) return;
+      br.postMessage('win|' + b.dataset.win);
+    });
+  });
+}
+
+function syncChrome() {
+  try {
+    const b = bridge();
+    if (!b) return;
+    const bg = getComputedStyle(document.body).backgroundColor || 'rgb(20,23,27)';
+    const m = bg.match(/\d+/g);
+    if (!m || m.length < 3) return;
+    const hex = '#' + m.slice(0, 3).map((x) => ('0' + Number(x).toString(16)).slice(-2)).join('');
+    b.postMessage('chrome|' + hex);
+  } catch (e) { /* ignore */ }
+}
+
 function show(view) {
   state.view = view;
   $$('.view').forEach((el) => el.classList.add('hidden'));
@@ -578,6 +611,7 @@ function toggleTts() {
 function applySettings() {
   const s = settings();
   document.body.className = 'theme-' + s.theme;
+  setTimeout(syncChrome, 30);
   const article = $('#reader-article');
   if (article) {
     article.style.setProperty('--r-size', s.fontSize + 'px');
@@ -886,6 +920,7 @@ function bind() {
   $('#search-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doSearch(e.target.value);
   });
+  initTitleBar();
   const verEl = $('#app-version');
   if (verEl && window.__APP_VERSION) verEl.textContent = window.__APP_VERSION;
   $('#btn-check-update').addEventListener('click', function () {

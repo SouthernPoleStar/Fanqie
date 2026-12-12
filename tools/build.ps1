@@ -83,7 +83,7 @@ if (-not $speech) { throw '未找到 System.Speech.dll（.NET Framework 4.x）' 
   "/r:$lib\Microsoft.Web.WebView2.WinForms.dll" `
   "/r:$speech" `
   "/r:System.Security.dll" "/r:System.dll" "/r:System.Core.dll" "/r:System.Windows.Forms.dll" "/r:System.Drawing.dll" `
-  "$root\host\Program.cs"
+  "$root\host\Program.cs" "$root\host\Chrome.cs"
 if (-not (Test-Path "$dist\FanqieReader.exe")) { throw '编译失败' }
 
 Write-Host '打包 zip ...'

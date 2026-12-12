@@ -55,6 +55,9 @@ body.theme-green {
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
   font-family: "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -69,7 +72,7 @@ input { font-family: inherit; }
 code { background: var(--card-2); padding: 1px 6px; border-radius: 5px; font-size: 12px; }
 
 /* ============ 布局 ============ */
-.app { display: flex; height: 100vh; }
+.app { display: flex; flex: 1; min-height: 0; }
 
 .sidebar {
   width: 232px; flex: 0 0 232px;
@@ -425,3 +428,39 @@ code { background: var(--card-2); padding: 1px 6px; border-radius: 5px; font-siz
 .comic-chapters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .chip-comic { border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 12px; padding: 6px 10px; border-radius: 999px; }
 .chip-comic:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ============ 自绘标题栏（由应用 UI 显示） ============ */
+.titlebar {
+  height: 40px;
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  padding-left: 14px;
+  -webkit-app-region: drag;
+}
+.tb-left { display: flex; align-items: center; gap: 9px; pointer-events: none; }
+.tb-logo {
+  width: 20px; height: 20px; border-radius: 6px;
+  background: var(--accent); color: #17120a;
+  font-size: 11px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+}
+.tb-title { font-size: 12px; letter-spacing: .4px; color: var(--muted); }
+.tb-btns { display: flex; height: 100%; -webkit-app-region: no-drag; }
+.tb-btn {
+  width: 46px; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 0;
+  color: var(--muted);
+  transition: background .14s ease, color .14s ease;
+  -webkit-app-region: no-drag;
+}
+.tb-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+.tb-btn:hover { background: var(--card-2); color: var(--text); }
+.tb-btn:active { background: var(--line); }
+.tb-btn.close:hover { background: #e81123; color: #fff; }
+.tb-btn.close:active { background: #c50f1f; color: #fff; }
