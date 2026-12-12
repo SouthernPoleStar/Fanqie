@@ -1,0 +1,142 @@
+/* ============================================================
+   动效层（不影响配色 / 布局）
+   仅补充过渡与关键帧，跟随当前主题变量
+   ============================================================ */
+
+:root {
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --dur-fast: .16s;
+  --dur-mid: .26s;
+}
+
+/* ---------- 基础过渡 ---------- */
+
+.nav-item {
+  position: relative;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease,
+              padding-left var(--dur-mid) var(--ease-out);
+}
+.nav-item.active { padding-left: 15px; }
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform-origin: center;
+  animation: nav-bar-in .28s var(--ease-out) both;
+}
+@keyframes nav-bar-in {
+  from { transform: scaleY(0); opacity: 0; }
+  to   { transform: scaleY(1); opacity: 1; }
+}
+
+.btn {
+  transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease,
+              color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out),
+              box-shadow var(--dur-fast) ease;
+}
+.btn:active { transform: scale(.97); }
+
+.brand-mark {
+  transition: transform var(--dur-mid) var(--ease-spring), box-shadow var(--dur-mid) ease;
+}
+.brand:hover .brand-mark { transform: rotate(-5deg) scale(1.05); }
+
+.book-cover {
+  transition: transform var(--dur-mid) var(--ease-out), box-shadow var(--dur-mid) var(--ease-out);
+}
+.book-card:hover .book-cover { transform: translateY(-6px) scale(1.01); }
+.book-card .t { transition: color var(--dur-fast) ease; }
+.book-card:hover .t { color: var(--accent); }
+
+.comic-hero { transition: transform var(--dur-mid) var(--ease-out), box-shadow var(--dur-mid) ease; }
+.comic-hero:hover { transform: translateY(-2px); }
+
+.chip-comic { transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) ease, color var(--dur-fast) ease; }
+.chip-comic:hover { transform: translateY(-1px); }
+
+/* ---------- 视图切换 ---------- */
+
+.view.anim-in { animation: view-fade-up .34s var(--ease-out) both; }
+@keyframes view-fade-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.view.anim-in .book-card,
+.view.anim-in .result-row,
+.view.anim-in .rank-row {
+  animation: view-fade-up .42s var(--ease-out) both;
+}
+.view.anim-in .book-card:nth-child(1) { animation-delay: .01s; }
+.view.anim-in .book-card:nth-child(2) { animation-delay: .04s; }
+.view.anim-in .book-card:nth-child(3) { animation-delay: .07s; }
+.view.anim-in .book-card:nth-child(4) { animation-delay: .10s; }
+.view.anim-in .book-card:nth-child(5) { animation-delay: .13s; }
+.view.anim-in .book-card:nth-child(6) { animation-delay: .16s; }
+
+/* ---------- 抽屉 / 弹窗 / 提示 ---------- */
+
+.drawer {
+  transition: transform .32s var(--ease-out), opacity .22s ease;
+}
+
+.modal { animation: fade-in .18s ease both; }
+.modal-box { animation: pop-in .26s var(--ease-out) both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(14px) scale(.97); }
+  to   { opacity: 1; transform: none; }
+}
+
+.toast { animation: toast-in .3s var(--ease-out) both; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 14px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* ---------- 听书段落呼吸 ---------- */
+
+.reader-article p.tts-active {
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  animation: tts-breath 2.6s ease-in-out infinite;
+}
+@keyframes tts-breath {
+  0%, 100% { background-color: transparent; }
+  50%      { background-color: var(--accent-soft); }
+}
+
+/* ---------- 加载骨架 ---------- */
+
+.skeleton {
+  background: linear-gradient(90deg, var(--card-2) 25%, var(--card) 37%, var(--card-2) 63%);
+  background-size: 400% 100%;
+  border-radius: 10px;
+  animation: shimmer 1.4s ease infinite;
+}
+@keyframes shimmer {
+  0%   { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* ---------- 进度条 ---------- */
+
+.progress-bar, .reader-progress { transition: width .3s var(--ease-out); }
+
+/* ---------- 无障碍 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

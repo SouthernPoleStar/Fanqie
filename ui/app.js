@@ -131,7 +131,13 @@ function show(view) {
     comic: '#view-comic',
     book: '#view-book',
   };
-  if (map[view]) $(map[view]).classList.remove('hidden');
+  if (map[view]) {
+    const el = $(map[view]);
+    el.classList.remove('hidden');
+    el.classList.remove('anim-in');
+    void el.offsetWidth;
+    el.classList.add('anim-in');
+  }
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.nav === view));
   document.querySelector('.main').scrollTop = 0;
 }
