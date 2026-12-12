@@ -8,9 +8,9 @@
 
 仓库只放源码，二进制产物统一发在 [Releases](https://github.com/SouthernPoleStar/Fanqie/releases)：
 
-- 安装版（推荐）：[FanqieReader-1.1.2-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.1.2/FanqieReader-1.1.2-setup.exe)
+- 安装版（推荐）：[FanqieReader-1.1.3-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.1.3/FanqieReader-1.1.3-setup.exe)
   装到 `C:\Program Files (x86)\FanqieReader`，带开始菜单/桌面快捷方式，控制面板可卸载
-- 免安装版：[FanqieReader-1.1.2-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.1.2/FanqieReader-1.1.2-portable.zip)
+- 免安装版：[FanqieReader-1.1.3-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.1.3/FanqieReader-1.1.3-portable.zip)
   解压后直接运行 `FanqieReader.exe`
 
 > 未签名，Windows 会提示「未知发布者」；运行时需要 WebView2（Win11 自带）。
@@ -79,7 +79,7 @@ tools/                  构建脚本
 python tools/make-icon.py
 # 3) 打包程序目录（产出 dist/ 与免安装 zip）
 powershell -ExecutionPolicy Bypass -File tools/build.ps1
-# 4) 打安装包（产出 dist/番茄阅读器-1.1.2-setup.exe）
+# 4) 打安装包（产出 dist/番茄阅读器-1.1.3-setup.exe）
 powershell -ExecutionPolicy Bypass -File tools/build-setup.ps1
 ```
 

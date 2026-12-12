@@ -567,6 +567,7 @@ namespace FanqieReader
                 req.ContentType = "application/json";
                 req.Proxy = null;
                 req.Timeout = 15000;
+                if (!string.IsNullOrEmpty(_token)) req.Headers["X-FQ-Token"] = _token;
                 byte[] data = Encoding.UTF8.GetBytes(json);
                 req.ContentLength = data.Length;
                 using (var s = req.GetRequestStream())

@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $dist = Join-Path $root 'dist'
 $payload = Join-Path $dist 'payload.zip'
-$setup = Join-Path $dist '番茄阅读器-1.1.2-setup.exe'
+$setup = Join-Path $dist '番茄阅读器-1.1.3-setup.exe'
 
 if (-not (Test-Path (Join-Path $dist 'FanqieReader.exe'))) {
   throw '请先运行 build.ps1 生成 dist'
