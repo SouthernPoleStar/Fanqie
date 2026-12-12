@@ -7,6 +7,7 @@ const url = require('url');
 
 const fq = require('../src/fanqie');
 const lib = require('./export');
+const ttsOnline = require('./tts-online');
 const { Store } = require('../src/store');
 const { Engine } = require('../src/engine');
 
@@ -693,6 +694,20 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return sendJson(res, { ok: false, error: '封面保存失败', hint: e.message }, 400);
       }
+    }
+
+    if (pathname === '/api/tts') {
+      const text = String(parsed.query.text || '').slice(0, 1200);
+      const rate = Number(parsed.query.rate) || 1;
+      if (!text) return sendJson(res, { ok: false, error: '空文本' }, 400);
+      try {
+        const buf = await ttsOnline.synthesize(text, rate);
+        res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
+        res.end(buf);
+      } catch (e) {
+        sendJson(res, { ok: false, error: '在线语音失败', hint: e.message }, 502);
+      }
+      return;
     }
 
     if (pathname === '/api/state') {

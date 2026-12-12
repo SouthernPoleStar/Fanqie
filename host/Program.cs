@@ -415,7 +415,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.3.3";
+        private const string AppVersion = "1.4.0";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -1199,7 +1199,21 @@ namespace FanqieReader
         {
             _ttsCancel = true;
             try { if (_ttsPlayer != null) _ttsPlayer.Stop(); } catch (Exception) { }
+            StopMci();
             try { if (_ttsProc != null && !_ttsProc.HasExited) _ttsProc.Kill(); } catch (Exception) { }
+        }
+
+        private static void NotifyTtsError(Form form, WebView2 webView, string reason)
+        {
+            try
+            {
+                form.BeginInvoke(new Action(delegate
+                {
+                    try { webView.CoreWebView2.ExecuteScriptAsync("window.__onTtsError && window.__onTtsError('" + reason + "')"); }
+                    catch (Exception) { }
+                }));
+            }
+            catch (Exception) { }
         }
 
         private static void NotifyTtsDone(Form form, WebView2 webView)
@@ -1215,19 +1229,67 @@ namespace FanqieReader
             catch (Exception) { }
         }
 
+
+        [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int mciSendString(string cmd, System.Text.StringBuilder ret, int retLen, IntPtr hwnd);
+
+        private static string _onlineFile = "";
+
+        private static void PlayMci(string file)
+        {
+            try { mciSendString("close fqtts", null, 0, IntPtr.Zero); } catch (Exception) { }
+            int r = mciSendString("open \"" + file + "\" alias fqtts", null, 0, IntPtr.Zero);
+            if (r != 0) throw new Exception("MCI open failed: " + r);
+            mciSendString("play fqtts wait", null, 0, IntPtr.Zero);
+            mciSendString("close fqtts", null, 0, IntPtr.Zero);
+        }
+
+        private static void StopMci()
+        {
+            try { mciSendString("stop fqtts", null, 0, IntPtr.Zero); } catch (Exception) { }
+            try { mciSendString("close fqtts", null, 0, IntPtr.Zero); } catch (Exception) { }
+        }
+
+        private static bool OnlineSpeak(Form form, WebView2 webView, string text, double rate)
+        {
+            try
+            {
+                string url = "http://127.0.0.1:" + _port + "/api/tts?rate=" + rate.ToString("0.0", CultureInfo.InvariantCulture)
+                    + "&text=" + Uri.EscapeDataString(text);
+                var req = (HttpWebRequest)WebRequest.Create(url);
+                req.Proxy = null;
+                req.Timeout = 25000;
+                req.ReadWriteTimeout = 25000;
+                if (!string.IsNullOrEmpty(_token)) req.Headers["X-FQ-Token"] = _token;
+
+                string cacheDir = Path.Combine(DataDir, "tts-cache");
+                Directory.CreateDirectory(cacheDir);
+                string file = Path.Combine(cacheDir, "fq-" + Guid.NewGuid().ToString("N") + ".mp3");
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var s = resp.GetResponseStream())
+                using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write))
+                {
+                    s.CopyTo(fs);
+                }
+                if (_ttsCancel) { try { File.Delete(file); } catch (Exception) { } return true; }
+                _onlineFile = file;
+                PlayMci(file);
+                try { File.Delete(file); } catch (Exception) { }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log("online tts failed: " + ex.Message);
+                return false;
+            }
+        }
+
         private static void SpeakText(Form form, WebView2 webView, string text, double rate)
         {
             StopTts();
             _ttsCancel = false;
 
-            if (!PiperAvailable() && !SapiAvailable())
-            {
-                // 既没内置语音，系统也没装可用语音
-                try { form.BeginInvoke(new Action(delegate { webView.CoreWebView2.ExecuteScriptAsync("window.__onTtsError && window.__onTtsError('no-voice')"); })); }
-                catch (Exception) { }
-                return;
-            }
-
+            // 优先级：内置语音（piper）→ 在线语音（百度 TTS）→ 系统 SAPI
             if (PiperAvailable())
             {
                 System.Threading.Tasks.Task.Run(delegate
@@ -1235,12 +1297,33 @@ namespace FanqieReader
                     bool ok = false;
                     try { ok = PiperSpeak(text, rate); }
                     catch (Exception ex) { Log("piper error: " + ex.Message); }
-                    if (!ok && !_ttsCancel) FallbackSpeak(form, webView, text);
-                    else if (!_ttsCancel) NotifyTtsDone(form, webView);
+                    if (!_ttsCancel)
+                    {
+                        if (ok) NotifyTtsDone(form, webView);
+                        else NotifyTtsError(form, webView, "piper");
+                    }
                 });
                 return;
             }
-            FallbackSpeak(form, webView, text);
+
+            System.Threading.Tasks.Task.Run(delegate
+            {
+                bool ok = false;
+                try { ok = OnlineSpeak(form, webView, text, rate); }
+                catch (Exception ex) { Log("online tts error: " + ex.Message); }
+
+                if (_ttsCancel) return;
+
+                if (ok) { NotifyTtsDone(form, webView); return; }
+
+                // 在线也不行，退回系统语音
+                if (SapiAvailable())
+                {
+                    try { _synth.SpeakAsync(text); return; }
+                    catch (Exception ex) { Log("sapi fallback failed: " + ex.Message); }
+                }
+                NotifyTtsError(form, webView, "no-engine");
+            });
         }
 
         private static bool SapiAvailable()
@@ -1248,7 +1331,11 @@ namespace FanqieReader
             try
             {
                 if (_synth == null) return false;
-                return _synth.GetInstalledVoices().Count > 0;
+                foreach (InstalledVoice v in _synth.GetInstalledVoices())
+                {
+                    if (v.Enabled) return true;
+                }
+                return false;
             }
             catch (Exception) { return false; }
         }
@@ -1260,7 +1347,7 @@ namespace FanqieReader
                 try { _synth.SpeakAsync(text); return; }
                 catch (Exception ex) { Log("sapi fallback failed: " + ex.Message); }
             }
-            NotifyTtsDone(form, webView);
+            NotifyTtsError(form, webView, "no-engine");
         }
 
         private static bool PiperSpeak(string text, double rate)
@@ -1465,10 +1552,10 @@ namespace FanqieReader
                 string userDataFolder = Path.Combine(DataDir, "WebView2");
                 Directory.CreateDirectory(userDataFolder);
                 Log("creating webview2 env");
-                var options = new CoreWebView2EnvironmentOptions();
+                var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
                 if (Environment.GetEnvironmentVariable("FQ_DEBUG") == "1")
                 {
-                    options.AdditionalBrowserArguments = "--remote-debugging-port=9333";
+                    options.AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required --remote-debugging-port=9333";
                 }
                 var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
                 await webView.EnsureCoreWebView2Async(env);

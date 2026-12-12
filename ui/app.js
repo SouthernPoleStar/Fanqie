@@ -538,6 +538,8 @@ function openToc() {
 const ttsBridge = () => (window.chrome && window.chrome.webview ? window.chrome.webview : null);
 
 function stopTts() {
+  _speakSeq++;
+  try { if (_audio) { _audio.pause(); _audio.removeAttribute('src'); } } catch (e) { }
   state.tts.playing = false;
   const br = ttsBridge();
   if (br) {
@@ -550,6 +552,48 @@ function stopTts() {
   $('#btn-tts').textContent = '♪';
 }
 
+let _audio = null;
+function audioEl() {
+  if (!_audio) _audio = new Audio();
+  window.__audio = _audio;
+  return _audio;
+}
+
+function playBlob(url) {
+  const a = audioEl();
+  try { a.pause(); a.currentTime = 0; } catch (e) { }
+  a.src = url;
+  return new Promise(function (resolve, reject) {
+    function cleanup() {
+      a.removeEventListener('ended', onEnd);
+      a.removeEventListener('error', onErr);
+    }
+    function onEnd() { cleanup(); resolve(); }
+    function onErr() { cleanup(); reject(new Error('audio error')); }
+    a.addEventListener('ended', onEnd);
+    a.addEventListener('error', onErr);
+    const p = a.play();
+    if (p && p.catch) p.catch(function (e) { cleanup(); reject(e); });
+  });
+}
+
+async function speakOnline(text, rate) {
+  const res = await fetch('/api/tts?rate=' + encodeURIComponent(rate) + '&text=' + encodeURIComponent(text), {
+    headers: window.__FQ_TOKEN__ ? { 'X-FQ-Token': window.__FQ_TOKEN__ } : {},
+  });
+  if (!res.ok) throw new Error('TTS ' + res.status);
+  const blob = await res.blob();
+  if (!blob.size) throw new Error('空音频');
+  const url = URL.createObjectURL(blob);
+  try {
+    await playBlob(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let _speakSeq = 0;
+
 function speakCurrent() {
   if (!state.tts.playing) return;
   const paras = $$('#reader-article p');
@@ -559,33 +603,30 @@ function speakCurrent() {
     return toast('本章读完了');
   }
   const p = paras[i];
-  $$('.reader-article p.tts-on').forEach((el) => el.classList.remove('tts-on'));
+  $$('.reader-article p.tts-on').forEach(function (el) { el.classList.remove('tts-on'); });
   p.classList.add('tts-on');
   p.scrollIntoView({ block: 'center', behavior: 'smooth' });
   const text = (p.textContent || '').trim();
-  if (!text) {
-    state.tts.idx++;
-    return speakCurrent();
-  }
-  const br = ttsBridge();
-  if (br) {
-    br.postMessage('speak|' + (Number(settings().ttsRate) || 1) + '|' + text);
-    return;
-  }
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'zh-CN';
-  u.rate = Number(settings().ttsRate) || 1;
-  u.onend = () => {
-    if (!state.tts.playing) return;
+  if (!text) { state.tts.idx++; return speakCurrent(); }
+
+  const rate = Number(settings().ttsRate) || 1;
+  const seq = ++_speakSeq;
+  speakOnline(text, rate).then(function () {
+    if (!state.tts.playing || seq !== _speakSeq) return;
     state.tts.idx++;
     speakCurrent();
-  };
-  u.onerror = () => {
-    if (!state.tts.playing) return;
-    state.tts.idx++;
-    speakCurrent();
-  };
-  speechSynthesis.speak(u);
+  }).catch(function (e) {
+    if (!state.tts.playing || seq !== _speakSeq) return;
+    const br = ttsBridge();
+    if (br) {
+      state.tts.startedAt = Date.now();
+      state.tts.lastText = text;
+      br.postMessage('speak|' + rate + '|' + text);
+      return;
+    }
+    stopTts();
+    toast('朗读失败：' + (e.message || '无法获取在线语音'));
+  });
 }
 
 window.__onTtsError = function (reason) {
@@ -598,6 +639,12 @@ window.__onTtsError = function (reason) {
 };
 
 window.__onTtsDone = function () {
+  // 上一段刚开始就"读完"，说明其实没有出声（没装语音/引擎失败）
+  if (state.tts.playing && state.tts.startedAt && (Date.now() - state.tts.startedAt) < 400 && (state.tts.lastText || '').length > 4) {
+    stopTts();
+    toast('朗读失败：没有可用的语音引擎');
+    return;
+  }
   if (!state.tts.playing) return;
   state.tts.idx++;
   speakCurrent();
