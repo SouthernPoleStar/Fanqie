@@ -599,8 +599,27 @@ function speakCurrent() {
   const paras = $$('#reader-article p');
   const i = state.tts.idx;
   if (i >= paras.length) {
-    stopTts();
-    return toast('本章读完了');
+    // 本章读完：有下一章就自动接上
+    const next = state.chapter && state.chapter.nextItemId;
+    if (!next) {
+      stopTts();
+      return toast('全书读完了');
+    }
+    toast('本章读完，继续下一章');
+    const keepSpeed = Number(settings().ttsRate) || 1;
+    state.tts.playing = false;
+    gotoChapter(next).then(function () {
+      if (!document.getElementById('view-reader') || document.getElementById('view-reader').classList.contains('hidden')) return;
+      state.tts.playing = true;
+      state.tts.idx = 0;
+      state.tts.rate = keepSpeed;
+      $('#btn-tts').textContent = '■';
+      speakCurrent();
+    }).catch(function () {
+      stopTts();
+      toast('下一章加载失败');
+    });
+    return;
   }
   const p = paras[i];
   $$('.reader-article p.tts-on').forEach(function (el) { el.classList.remove('tts-on'); });
