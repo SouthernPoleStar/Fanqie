@@ -294,21 +294,22 @@ let rankCache = { at: 0, books: [] };
 async function rankBooks(limit = 12) {
   if (Date.now() - rankCache.at < 10 * 60 * 1000 && rankCache.books.length) return rankCache.books;
 
-  // 先用官方榜单接口取「推荐榜」，拿不到再退回抓网页
+  // 番茄巅峰榜：首页「番茄巅峰榜」模块（根据作品好评、人气、互动等综合得分排行）
+  // 用的是官网前端自身的接口 /api/author/misc/top_book_list/v1/，返回的就是该模块 TOP30
   try {
-    const res = await fq.httpGet('https://fanqienovel.com/api/rank/list?rank_type=1&category_id=0', {
-      headers: { Accept: 'application/json', Referer: 'https://fanqienovel.com/rank' },
+    const res = await fq.httpGet('https://fanqienovel.com/api/author/misc/top_book_list/v1/', {
+      headers: { Accept: 'application/json', Referer: 'https://fanqienovel.com/' },
     });
     const j = JSON.parse(res.body);
-    const list = ((j.data && j.data.list) || []).slice(0, limit);
+    const list = (j.book_list || []).slice(0, limit);
     const books = list.map((b) => ({
-      bookId: String(b.bookId || ''),
-      title: b.bookName || '',
+      bookId: String(b.book_id || ''),
+      title: b.book_name || '',
       author: b.author || '',
-      cover: fixCover(b.thumbUri || b.thumbUrl || b.cover || ''),
-      category: b.category || b.categoryV2 || '',
-      words: Number(b.wordNumber) || 0,
-      score: b.score || '',
+      cover: fixCover(b.thumb_url || ''),
+      category: b.category || '',
+      words: Number(b.word_number) || 0,
+      score: b.rank_score || '',
       abstract: b.abstract || '',
     })).filter((b) => b.bookId && b.title);
     if (books.length) {
