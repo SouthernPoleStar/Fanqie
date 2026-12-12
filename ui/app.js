@@ -588,6 +588,15 @@ function speakCurrent() {
   speechSynthesis.speak(u);
 }
 
+window.__onTtsError = function (reason) {
+  stopTts();
+  if (reason === 'no-voice') {
+    toast('未找到可用语音：系统没装中文语音包，本版也还没内置语音');
+  } else {
+    toast('朗读失败');
+  }
+};
+
 window.__onTtsDone = function () {
   if (!state.tts.playing) return;
   state.tts.idx++;

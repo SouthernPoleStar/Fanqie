@@ -415,7 +415,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.3.2";
+        private const string AppVersion = "1.3.3";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -1220,6 +1220,14 @@ namespace FanqieReader
             StopTts();
             _ttsCancel = false;
 
+            if (!PiperAvailable() && !SapiAvailable())
+            {
+                // 既没内置语音，系统也没装可用语音
+                try { form.BeginInvoke(new Action(delegate { webView.CoreWebView2.ExecuteScriptAsync("window.__onTtsError && window.__onTtsError('no-voice')"); })); }
+                catch (Exception) { }
+                return;
+            }
+
             if (PiperAvailable())
             {
                 System.Threading.Tasks.Task.Run(delegate
@@ -1233,6 +1241,16 @@ namespace FanqieReader
                 return;
             }
             FallbackSpeak(form, webView, text);
+        }
+
+        private static bool SapiAvailable()
+        {
+            try
+            {
+                if (_synth == null) return false;
+                return _synth.GetInstalledVoices().Count > 0;
+            }
+            catch (Exception) { return false; }
         }
 
         private static void FallbackSpeak(Form form, WebView2 webView, string text)
