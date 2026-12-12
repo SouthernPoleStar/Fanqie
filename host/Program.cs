@@ -452,8 +452,8 @@ namespace FanqieReader
             var f = new Form();
             f.AutoScaleMode = AutoScaleMode.None;
             f.Text = "登录番茄账号";
-            f.Width = 500;
-            f.Height = 780;
+            f.Width = 1100;
+            f.Height = 900;
             f.StartPosition = FormStartPosition.CenterParent;
             f.BackColor = System.Drawing.Color.FromArgb(18, 21, 26);
             var wv = new WebView2();
@@ -469,7 +469,9 @@ namespace FanqieReader
                 {
                     string loginData = Path.Combine(DataDir, "WebView2Login");
                     Directory.CreateDirectory(loginData);
-                    var env = await CoreWebView2Environment.CreateAsync(null, loginData, null);
+                    var loginOptions = new CoreWebView2EnvironmentOptions();
+                    if (Environment.GetEnvironmentVariable("FQ_DEBUG") == "1") loginOptions.AdditionalBrowserArguments = "--remote-debugging-port=9334";
+                    var env = await CoreWebView2Environment.CreateAsync(null, loginData, loginOptions);
                     await wv.EnsureCoreWebView2Async(env);
                     wv.CoreWebView2.Navigate("https://fanqienovel.com/");
                 }
