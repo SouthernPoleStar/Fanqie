@@ -31,9 +31,9 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 async function api(path, options) {
   const opts = Object.assign({}, options || {});
-  const headers = Object.assign({}, opts.headers || {});
-  if (window.__FQ_TOKEN__) headers['X-FQ-Token'] = window.__FQ_TOKEN__;
-  opts.headers = headers;
+  // token 由服务端以 HttpOnly Cookie 下发，JS 不再持有明文 token；
+  // 同源 fetch 默认携带该 Cookie，这里显式声明以确保行为稳定。
+  opts.credentials = 'same-origin';
   const res = await fetch(path, opts);
   let json;
   try {
@@ -579,7 +579,7 @@ function playBlob(url) {
 
 async function speakOnline(text, rate) {
   const res = await fetch('/api/tts?rate=' + encodeURIComponent(rate) + '&text=' + encodeURIComponent(text), {
-    headers: window.__FQ_TOKEN__ ? { 'X-FQ-Token': window.__FQ_TOKEN__ } : {},
+    credentials: 'same-origin',
   });
   if (!res.ok) throw new Error('TTS ' + res.status);
   const blob = await res.blob();
@@ -1014,9 +1014,9 @@ function downloadCover() {
   b.postMessage('picksave|' + (book.title || 'cover') + '.jpg');
 }
 
-window.__onPickSave = function (p) {
+window.__onPickSave = function (p, cap) {
   if (!p) return;
-  api('/api/book/save-cover', { method: 'POST', body: JSON.stringify({ url: state.pendingCover, path: p }) })
+  api('/api/book/save-cover', { method: 'POST', body: JSON.stringify({ url: state.pendingCover, path: p, cap: cap }) })
     .then(function () { toast('封面已保存：' + p); })
     .catch(function (e) { toast(e.message); });
 };
@@ -1044,10 +1044,10 @@ function removeBook() {
   toast('已清理');
 }
 
-window.__onPickOpen = async function (p) {
+window.__onPickOpen = async function (p, cap) {
   if (!p) return;
   try {
-    const r = await api('/api/import', { method: 'POST', body: JSON.stringify({ path: p }) });
+    const r = await api('/api/import', { method: 'POST', body: JSON.stringify({ path: p, cap: cap }) });
     const b = r.book;
     b.cover = b.cover || '';
     state.store.shelf = state.store.shelf || [];

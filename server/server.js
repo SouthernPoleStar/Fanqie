@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
+const crypto = require('crypto');
 
 const fq = require('../src/fanqie');
 const lib = require('./export');
@@ -17,17 +18,96 @@ const PORT = Number(process.argv[2]) || 17866;
 const TOKEN = process.env.FQ_TOKEN || '';
 const SELF_ORIGIN = 'http://127.0.0.1:' + PORT;
 
+// 安全修复：
+// 1) Origin/Referer 不再"空值放行 + 前缀匹配"（前者可被任意本地页面/进程利用，
+//    后者可被 http://127.0.0.1:PORT.evil.com 之类绕过）。改为用 URL 解析后精确比较。
+// 2) token 不再明文注入页面 window.__FQ_TOKEN__；改为服务端下发 HttpOnly Cookie，
+//    JS 读不到，浏览器同源请求自动携带。
+// 3) 敏感比较用 timingSafeEqual 做恒定时间比较。
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function cookies(req) {
+  const out = {};
+  const raw = req.headers['cookie'] || '';
+  for (const part of raw.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (k) {
+      try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
+    }
+  }
+  return out;
+}
+
+function sameOrigin(v) {
+  if (!v || typeof v !== 'string') return false;
+  try {
+    return new URL(v).origin === SELF_ORIGIN;
+  } catch (e) {
+    return false;
+  }
+}
+
 function originAllowed(req) {
-  if (!TOKEN) return true; // 兼容手动起服务调试
-  const origin = req.headers.origin || '';
-  const referer = req.headers.referer || '';
-  const check = (v) => !v || v.indexOf(SELF_ORIGIN) === 0;
-  return check(origin) && check(referer);
+  if (!TOKEN) return true; // 兼容手动起服务调试（无 token 时不启用鉴权）
+  const origin = req.headers['origin'];
+  const referer = req.headers['referer'];
+  // 二者都不带：拒绝；带了则必须严格等于本源（精确匹配，非前缀）
+  if (origin === undefined && referer === undefined) return false;
+  if (origin !== undefined && !sameOrigin(origin)) return false;
+  if (referer !== undefined && !sameOrigin(referer)) return false;
+  return true;
 }
 
 function tokenAllowed(req) {
   if (!TOKEN) return true;
-  return req.headers['x-fq-token'] === TOKEN;
+  const header = req.headers['x-fq-token'] || '';
+  const cookie = cookies(req)['fq_token'] || '';
+  return safeEqual(header, TOKEN) || safeEqual(cookie, TOKEN);
+}
+
+// 文件对话框能力令牌（纵深防御）：host 与 server 共享一个启动期随机密钥 FQ_PICK_SECRET。
+// 用户通过原生文件对话框选中路径后，host 用该密钥对 "nonce|expires|op|path" 做 HMAC-SHA256，
+// 把签名交给页面；页面调用 import/save-cover 时必须携带。攻击者无法凭空构造 path 的签名。
+// 签名一次性使用（nonce 去重）+ 短时过期，防止重放。
+const PICK_SECRET = process.env.FQ_PICK_SECRET || '';
+const usedCaps = new Set();
+function verifyPickCap(cap, filePath, op) {
+  if (!TOKEN) return true; // 无 token 的调试模式不做能力校验
+  if (!PICK_SECRET) return false; // 客户端未注入密钥：拒绝（fail-closed）
+  if (!cap || typeof cap !== 'object') return false;
+  const { nonce, expires, sig } = cap;
+  if (!nonce || !expires || !sig || typeof filePath !== 'string') return false;
+  if (!/^\d+$/.test(String(expires)) || Number(expires) < Date.now()) return false;
+  if (usedCaps.has(nonce)) return false; // 防重放
+  const data = nonce + '|' + expires + '|' + op + '|' + filePath;
+  const expect = crypto.createHmac('sha256', PICK_SECRET).update(data, 'utf8').digest('hex');
+  if (!safeEqual(sig, expect)) return false;
+  usedCaps.add(nonce);
+  if (usedCaps.size > 1000) usedCaps.clear(); // 简单限幅
+  return true;
+}
+
+// 封面图 URL 白名单：仅允许官方图片域，杜绝 SSRF 打到内网/任意主机
+function coverUrlAllowed(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h.endsWith('.fqnovelpic.com') || h === 'fqnovelpic.com' ||
+           h === 'fanqienovel.com' || h.endsWith('.fanqienovel.com');
+  } catch (e) {
+    return false;
+  }
 }
 
 const DATA_DIR = process.env.FQ_DATA_DIR || path.join(ROOT, 'data');
@@ -683,10 +763,21 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/import' && req.method === 'POST') {
       const body = await readBody(req);
-      if (!body.path) return sendJson(res, { ok: false, error: '缺少文件路径' }, 400);
+      if (!body.path || typeof body.path !== 'string') return sendJson(res, { ok: false, error: '缺少文件路径' }, 400);
+      // 必须来自用户通过原生「打开文件」对话框的真实选择（带 server 可验证的签名）
+      if (!verifyPickCap(body.cap, body.path, 'import')) {
+        return sendJson(res, { ok: false, error: '未授权的文件路径', hint: '请通过客户端的“导入”对话框选择文件' }, 403);
+      }
+      const ext = path.extname(body.path).toLowerCase();
+      if (ext !== '.txt' && ext !== '.epub') {
+        return sendJson(res, { ok: false, error: '仅支持 TXT / EPUB 文件' }, 400);
+      }
       try {
+        const st = fs.statSync(body.path);
+        if (!st.isFile() || st.size > 200 * 1024 * 1024) {
+          return sendJson(res, { ok: false, error: '文件不存在或过大（上限 200MB）' }, 400);
+        }
         const buf = fs.readFileSync(body.path);
-        const ext = path.extname(body.path).toLowerCase();
         let book;
         if (ext === '.epub') {
           const r = lib.parseEpub(buf);
@@ -714,9 +805,29 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/book/save-cover' && req.method === 'POST') {
       const body = await readBody(req);
+      if (!body.path || typeof body.path !== 'string') return sendJson(res, { ok: false, error: '缺少保存路径' }, 400);
+      // 保存路径必须来自用户通过原生「另存为」对话框的真实选择
+      if (!verifyPickCap(body.cap, body.path, 'cover')) {
+        return sendJson(res, { ok: false, error: '未授权的保存路径', hint: '请通过客户端的“下载封面”对话框选择位置' }, 403);
+      }
+      // URL 必须是官方图片域的 https 地址，杜绝 SSRF
+      if (!coverUrlAllowed(body.url)) {
+        return sendJson(res, { ok: false, error: '非法的图片地址', hint: '仅允许番茄官方图片链接' }, 400);
+      }
       try {
         const r = await fq.httpGet(body.url, { headers: { Referer: 'https://fanqienovel.com/' } });
-        fs.writeFileSync(body.path, r.raw || r.body);
+        const buf = r.buffer || Buffer.from(r.body || '', 'utf8');
+        // 内容必须是真实图片（JPEG/PNG/WebP/GIF 魔数），且大小合理
+        const isImage = (buf.length >= 12 && (
+          (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) ||
+          (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) ||
+          (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') ||
+          buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a'
+        ));
+        if (!isImage || buf.length > 20 * 1024 * 1024) {
+          return sendJson(res, { ok: false, error: '图片内容校验失败' }, 400);
+        }
+        fs.writeFileSync(body.path, buf);
         return sendJson(res, { ok: true, path: body.path });
       } catch (e) {
         return sendJson(res, { ok: false, error: '封面保存失败', hint: e.message }, 400);
@@ -753,8 +864,11 @@ const server = http.createServer(async (req, res) => {
     fs.readFile(abs, (err, buf) => {
       if (err) return send(res, 404, 'Not Found', 'text/plain; charset=utf-8');
       if (path.extname(abs).toLowerCase() === '.html' && TOKEN) {
-        const html = buf.toString('utf8').replace('</head>', '<script>window.__FQ_TOKEN__=' + JSON.stringify(TOKEN) + ';</script></head>');
-        return send(res, 200, html, 'text/html; charset=utf-8');
+        // 不再把 token 明文注入页面；改用 HttpOnly Cookie，JS 读不到，
+        // 但同源 fetch 会自动携带。SameSite=Lax 阻止跨站请求带上它。
+        res.setHeader('Set-Cookie', 'fq_token=' + encodeURIComponent(TOKEN) +
+          '; Path=/; HttpOnly; SameSite=Lax');
+        return send(res, 200, buf, 'text/html; charset=utf-8');
       }
       send(res, 200, buf, MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream');
     });

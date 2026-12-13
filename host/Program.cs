@@ -38,6 +38,9 @@ namespace FanqieReader
         private static string _logFile;
         private static SpeechSynthesizer _synth;
         private static string _token = "";
+        // 与本地服务共享的“文件对话框能力”密钥，启动时随机生成，仅通过环境变量传给 node，
+        // 不注入页面。用于给原生文件对话框选中的路径签名，防任意路径读/写与 SSRF。
+        private static string _pickSecret = "";
 
         private static void Log(string message)
         {
@@ -203,6 +206,7 @@ namespace FanqieReader
             psi.CreateNoWindow = true;
             psi.EnvironmentVariables["FQ_DATA_DIR"] = DataDir;
             if (!string.IsNullOrEmpty(_token)) psi.EnvironmentVariables["FQ_TOKEN"] = _token;
+            if (!string.IsNullOrEmpty(_pickSecret)) psi.EnvironmentVariables["FQ_PICK_SECRET"] = _pickSecret;
             if (!string.IsNullOrEmpty(_secureCookie)) psi.EnvironmentVariables["FQ_COOKIE"] = _secureCookie;
             _node = Process.Start(psi);
             Log("node started pid=" + (_node == null ? "null" : _node.Id.ToString()) + " port=" + _port);
@@ -415,7 +419,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.4.4";
+        private const string AppVersion = "1.4.5";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -529,6 +533,9 @@ namespace FanqieReader
             public string Notes = "";
             public string SetupUrl = "";
             public long Size = 0;
+            // 官方 Release API 在 asset.digest 中给出的 sha256（经 HTTPS 从 api.github.com 获取），
+            // 作为校验下载包的信任根。为空时禁止自动执行安装程序（fail-closed）。
+            public string SetupSha256 = "";
         }
 
         private static string GetJsonString(string raw, string key)
@@ -536,6 +543,63 @@ namespace FanqieReader
             var m = System.Text.RegularExpressions.Regex.Match(raw, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
             if (!m.Success) return null;
             return Unescape(m.Groups[1].Value);
+        }
+
+        private static long GetJsonNumber(string raw, string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(raw, "\"" + key + "\"\\s*:\\s*(-?\\d+)");
+            long v;
+            return m.Success && long.TryParse(m.Groups[1].Value, out v) ? v : 0;
+        }
+
+        // 提取 JSON 数组中每个顶层对象的原文（用大括号深度配平，正确跳过嵌套对象与字符串中的括号）。
+        // 用于逐个解析 assets，确保 name/digest/browser_download_url 来自同一对象。
+        private static System.Collections.Generic.List<string> ExtractTopObjects(string raw, string arrayKey)
+        {
+            var list = new System.Collections.Generic.List<string>();
+            int k = raw.IndexOf("\"" + arrayKey + "\"");
+            if (k < 0) return list;
+            int lb = raw.IndexOf('[', k);
+            if (lb < 0) return list;
+
+            int depth = 0, objDepth = 0, objStart = -1;
+            bool inStr = false, esc = false;
+            for (int i = lb; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (inStr)
+                {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                    continue;
+                }
+                if (c == '"') { inStr = true; continue; }
+                if (c == '[') { depth++; continue; }
+                if (c == ']')
+                {
+                    depth--;
+                    if (depth <= 0) break;
+                    continue;
+                }
+                if (c == '{')
+                {
+                    if (depth == 1 && objStart < 0) { objStart = i; objDepth = 0; }
+                    objDepth++;
+                    continue;
+                }
+                if (c == '}')
+                {
+                    objDepth--;
+                    if (objStart >= 0 && objDepth == 0)
+                    {
+                        list.Add(raw.Substring(objStart, i - objStart + 1));
+                        objStart = -1;
+                    }
+                    continue;
+                }
+            }
+            return list;
         }
 
         private static string Unescape(string s)
@@ -549,10 +613,17 @@ namespace FanqieReader
             try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; }
             catch (Exception) { }
 
-            // 优先走 releases/latest 的 302 跳转（不占 API 配额，也不会被限流）
-            var info = FetchByRedirect();
-            if (info != null) return info;
-            return FetchByApi();
+            // 安全优先：必须以 GitHub API 返回的 asset.digest 作为校验根。
+            // API 失败（限流/网络）时，才退回 302 拿 tag 并按 tag 再查一次 API 补 digest。
+            // 若始终拿不到 digest，返回的对象 SetupSha256 为空，更新流程会 fail-closed。
+            var info = FetchByApi();
+            if (info != null && !string.IsNullOrEmpty(info.SetupSha256)) return info;
+
+            var redir = FetchByRedirect();
+            if (redir == null) return info;
+            var tagged = FetchByTag(redir.Tag);
+            if (tagged != null && !string.IsNullOrEmpty(tagged.SetupSha256)) return tagged;
+            return redir; // 无 digest：后续禁止自动执行
         }
 
         private static UpdateInfo FetchByRedirect()
@@ -623,9 +694,24 @@ namespace FanqieReader
 
         private static UpdateInfo FetchByApi()
         {
+            return FetchByReleaseUrl(LatestReleaseUrl);
+        }
+
+        // 按 tag 精确查询某个 release（FetchByApi 被限流时的兜底，同样带 digest）
+        private static UpdateInfo FetchByTag(string tag)
+        {
+            if (string.IsNullOrEmpty(tag)) return null;
+            return FetchByReleaseUrl("https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/tags/" + tag);
+        }
+
+        // 统一解析 GitHub Release API 响应。
+        // 关键点：setup.exe 的下载地址与 sha256 必须来自"同一个 asset 对象"，
+        // 避免 zip 与 exe 的 digest 张冠李戴。digest 形如 "sha256:<64位十六进制>"。
+        private static UpdateInfo FetchByReleaseUrl(string apiUrl)
+        {
             try
             {
-                var req = (HttpWebRequest)WebRequest.Create(LatestReleaseUrl);
+                var req = (HttpWebRequest)WebRequest.Create(apiUrl);
                 req.UserAgent = "FanqieReader-Updater";
                 req.Accept = "application/vnd.github+json";
                 req.Proxy = null;
@@ -636,12 +722,25 @@ namespace FanqieReader
                     string raw = reader.ReadToEnd();
                     var info = new UpdateInfo();
                     info.Tag = GetJsonString(raw, "tag_name") ?? "";
-                info.Forced = IsForcedTag(info.Tag);
+                    info.Forced = IsForcedTag(info.Tag);
                     info.Name = GetJsonString(raw, "name") ?? info.Tag;
                     info.Notes = GetJsonString(raw, "body") ?? "";
                     if (info.Tag.Length == 0) return null;
-                    var m = System.Text.RegularExpressions.Regex.Match(raw, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.exe)\"");
-                    if (m.Success) info.SetupUrl = m.Groups[1].Value;
+
+                    // 逐个解析 assets 数组中的对象，找出文件名以 -setup.exe 结尾的那个。
+                    // name/digest/browser_download_url/size 必须取自同一对象，避免张冠李戴。
+                    foreach (string obj in ExtractTopObjects(raw, "assets"))
+                    {
+                        string aname = GetJsonString(obj, "name") ?? "";
+                        if (!aname.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        info.SetupUrl = GetJsonString(obj, "browser_download_url") ?? "";
+                        string digest = GetJsonString(obj, "digest") ?? ""; // "sha256:xxxx"
+                        if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                            info.SetupSha256 = digest.Substring(7).Trim().ToLowerInvariant();
+                        info.Size = GetJsonNumber(obj, "size");
+                        break;
+                    }
                     return info;
                 }
             }
@@ -891,12 +990,42 @@ namespace FanqieReader
             }
         }
 
+        // 计算文件的 SHA256（小写十六进制），用于校验下载的安装包
+        private static string Sha256File(string file)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
         private static void DownloadAndRun(Form dlg, UpdateInfo info, ProgressBar bar, Label tip)
         {
+            // Fail-closed：没有来自官方 API 的 sha256 就绝不执行任何安装包。
+            // 第三方代理线路只有在这一信任根存在时才被允许作为兜底。
+            if (string.IsNullOrEmpty(info.SetupSha256) || info.SetupSha256.Length != 64)
+            {
+                dlg.BeginInvoke((MethodInvoker)delegate
+                {
+                    MessageBox.Show(dlg,
+                        "无法从官方发布接口获取安装包校验值（SHA-256），出于安全考虑已取消自动更新。\n" +
+                        "请到发布页手动下载并自行核对：\nhttps://github.com/SouthernPoleStar/Fanqie/releases/tag/" + info.Tag,
+                        "更新已取消", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    dlg.Close();
+                });
+                return;
+            }
+
             string dir = Path.Combine(Path.GetTempPath(), "FanqieReader-update");
             try { Directory.CreateDirectory(dir); } catch (Exception) { }
             string file = Path.Combine(dir, "FanqieReader-" + info.Tag + "-setup.exe");
 
+            // 线路顺序：官方 GitHub 优先；第三方镜像仅作为网络兜底。
+            // 无论走哪条线路，下载后都必须通过官方 API 给出的 SHA-256 校验才会执行。
             string[] urls = new string[]
             {
                 info.SetupUrl,
@@ -914,14 +1043,27 @@ namespace FanqieReader
                     {
                         UpdateTip(dlg, tip, "连接中…（线路 " + (i + 1) + "/" + urls.Length + "）");
                         DownloadTo(urls[i], file, dlg, bar, tip);
-                        UpdateTip(dlg, tip, "下载完成，正在启动安装程序…");
+
+                        // 关键：在执行（runas 管理员）之前校验官方 SHA-256。
+                        // 任一线路被污染都会在此被拦截，且不得复用旧文件。
+                        UpdateTip(dlg, tip, "正在校验安装包完整性…");
+                        string actual = Sha256File(file);
+                        if (!string.Equals(actual, info.SetupSha256, StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(file); } catch (Exception) { }
+                            lastError = "SHA-256 校验失败，安装包与官方发布不一致，已丢弃（实际=" + actual + "）";
+                            Log("update hash mismatch: expected=" + info.SetupSha256 + " actual=" + actual + " line=" + (i + 1));
+                            continue; // 换下一条线路重试，绝不执行
+                        }
+
+                        UpdateTip(dlg, tip, "校验通过，正在启动安装程序…");
                         try
                         {
                             var psi = new ProcessStartInfo(file);
                             psi.UseShellExecute = true;
                             psi.Verb = "runas";
                             Process.Start(psi);
-                            Log("update installer launched: " + file);
+                            Log("update installer launched (sha256 verified): " + file);
                             dlg.BeginInvoke((MethodInvoker)delegate { Application.Exit(); });
                         }
                         catch (Exception ex)
@@ -942,7 +1084,7 @@ namespace FanqieReader
                 }
                 dlg.BeginInvoke((MethodInvoker)delegate
                 {
-                    MessageBox.Show(dlg, "下载失败：" + lastError + "\n\n可以到发布页手动下载：\nhttps://github.com/SouthernPoleStar/Fanqie/releases/tag/" + info.Tag, "更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(dlg, "下载或校验失败：" + lastError + "\n\n可以到发布页手动下载：\nhttps://github.com/SouthernPoleStar/Fanqie/releases/tag/" + info.Tag, "更新", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     dlg.Close();
                 });
             });
@@ -1082,9 +1224,10 @@ namespace FanqieReader
                         if (dlg.ShowDialog(form) == DialogResult.OK)
                         {
                             string p2 = dlg.FileName.Replace("\\", "/");
-                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen(" + Quote(p2) + ")");
+                            string cap = MakePickCap(p2, "import");
+                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen(" + Quote(p2) + "," + cap + ")");
                         }
-                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen('')");
+                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickOpen && window.__onPickOpen('',null)");
                         return;
                     }
 
@@ -1098,9 +1241,10 @@ namespace FanqieReader
                         if (dlg.ShowDialog(form) == DialogResult.OK)
                         {
                             string p2 = dlg.FileName.Replace("\\", "/");
-                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave(" + Quote(p2) + ")");
+                            string cap = MakePickCap(p2, "cover");
+                            webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave(" + Quote(p2) + "," + cap + ")");
                         }
-                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave('')");
+                        else webView.CoreWebView2.ExecuteScriptAsync("window.__onPickSave && window.__onPickSave('',null)");
                         return;
                     }
                 };
@@ -1111,6 +1255,24 @@ namespace FanqieReader
         private static string Quote(string s)
         {
             return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        }
+
+        // 生成“文件对话框能力”签名字段：nonce|expires|op|path 的 HMAC-SHA256（小写十六进制）。
+        // 与 server/server.js 的 verifyPickCap 完全对应。
+        private static string MakePickCap(string path, string op)
+        {
+            string nonce = Guid.NewGuid().ToString("N");
+            long expires = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 120000; // 2 分钟
+            string data = nonce + "|" + expires + "|" + op + "|" + path;
+            string sig;
+            using (var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(_pickSecret)))
+            {
+                byte[] hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(data));
+                var sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                sig = sb.ToString();
+            }
+            return "{nonce:" + Quote(nonce) + ",expires:" + expires + ",sig:" + Quote(sig) + "}";
         }
 
         private static void WireTts(Form form, WebView2 webView)
@@ -1536,6 +1698,7 @@ namespace FanqieReader
                 Log("StartAsync begin");
                 CreateSynth();
                 _token = Guid.NewGuid().ToString("N");
+                _pickSecret = Guid.NewGuid().ToString("N");
                 LoadSecureCookie();
                 StartNode();
                 bool ready = await System.Threading.Tasks.Task.Run(delegate { return WaitForServer(25000); });
