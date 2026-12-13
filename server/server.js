@@ -57,11 +57,27 @@ function sameOrigin(v) {
   }
 }
 
+function headerTokenAllowed(req) {
+  if (!TOKEN) return true;
+  return safeEqual(req.headers['x-fq-token'] || '', TOKEN);
+}
+
+function cookieTokenAllowed(req) {
+  if (!TOKEN) return true;
+  return safeEqual(cookies(req)['fq_token'] || '', TOKEN);
+}
+
 function originAllowed(req) {
   if (!TOKEN) return true; // 兼容手动起服务调试（无 token 时不启用鉴权）
+  // 宿主进程通过 X-FQ-Token 请求头携带随机令牌。页面 JS 已无法读取明文 token，
+  // 能正确设置该头的只有本地客户端进程本身，属于可信调用（如启动健康检查 /api/ping、
+  // 登录回调 /api/login）。这类 HttpWebRequest 天然不带 Origin/Referer，直接放行，
+  // 否则会把自己的宿主挡在门外导致启动失败黑屏。
+  if (headerTokenAllowed(req)) return true;
+  // 浏览器侧只能靠 HttpOnly Cookie 携带令牌。这类请求必须严格校验来源，
+  // 防 DNS rebinding / 跨站页面借用本地服务。
   const origin = req.headers['origin'];
   const referer = req.headers['referer'];
-  // 二者都不带：拒绝；带了则必须严格等于本源（精确匹配，非前缀）
   if (origin === undefined && referer === undefined) return false;
   if (origin !== undefined && !sameOrigin(origin)) return false;
   if (referer !== undefined && !sameOrigin(referer)) return false;
@@ -70,9 +86,7 @@ function originAllowed(req) {
 
 function tokenAllowed(req) {
   if (!TOKEN) return true;
-  const header = req.headers['x-fq-token'] || '';
-  const cookie = cookies(req)['fq_token'] || '';
-  return safeEqual(header, TOKEN) || safeEqual(cookie, TOKEN);
+  return headerTokenAllowed(req) || cookieTokenAllowed(req);
 }
 
 // 文件对话框能力令牌（纵深防御）：host 与 server 共享一个启动期随机密钥 FQ_PICK_SECRET。

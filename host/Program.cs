@@ -238,6 +238,9 @@ namespace FanqieReader
                     var request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + _port + "/api/ping");
                     request.Timeout = 800;
                     request.Proxy = null;
+                    // 服务端会严格校验来源。宿主进程自身的请求明确声明本源 Referer，
+                    // 避免被当成"无来源的可疑请求"拒绝（1.4.5 曾因此无法判定服务就绪而黑屏）。
+                    request.Referer = "http://127.0.0.1:" + _port + "/";
                     if (!string.IsNullOrEmpty(_token)) request.Headers["X-FQ-Token"] = _token;
                     using (var response = (HttpWebResponse)request.GetResponse())
                     {
@@ -419,7 +422,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.4.5";
+        private const string AppVersion = "1.4.6";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 
@@ -1667,6 +1670,7 @@ namespace FanqieReader
                 req.ContentType = "application/json";
                 req.Proxy = null;
                 req.Timeout = 15000;
+                req.Referer = "http://127.0.0.1:" + _port + "/";
                 if (!string.IsNullOrEmpty(_token)) req.Headers["X-FQ-Token"] = _token;
                 byte[] data = Encoding.UTF8.GetBytes(json);
                 req.ContentLength = data.Length;
