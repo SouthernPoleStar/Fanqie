@@ -18,7 +18,7 @@ namespace FanqieSetup
     internal static class Program
     {
         public const string AppName = "番茄阅读器";
-        public const string Version = "1.4.4";
+        public const string Version = "1.4.5";
         public const string ExeName = "FanqieReader.exe";
         public const string RegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FanqieReader";
         public const string PayloadResource = "payload.zip";
