@@ -504,3 +504,20 @@ code { background: var(--card-2); padding: 1px 6px; border-radius: 5px; font-siz
 .exp-bar { height: 4px; background: var(--card-2); border-radius: 999px; overflow: hidden; }
 .exp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .exp-progress span { font-size: 11.5px; color: var(--muted); display: block; margin-top: 6px; }
+
+/* ============ 官方书架 ============ */
+#shelf-mode { align-self: center; }
+.book-card { position: relative; }
+.official-remove {
+  position: absolute;
+  top: 6px; right: 6px;
+  width: 24px; height: 24px;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 50%;
+  background: rgba(20, 23, 27, .78);
+  color: #fff; font-size: 16px; line-height: 1;
+  opacity: 0; transition: opacity .15s ease, background .15s ease;
+}
+.book-card:hover .official-remove { opacity: 1; }
+.official-remove:hover { background: #d9534f; }
+#official-shelf-wrap { margin-top: 4px; }

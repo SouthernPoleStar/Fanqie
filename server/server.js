@@ -491,11 +491,179 @@ async function chapterViaEngine(bookId, itemId) {
 
 /* ---------------- 漫画（App 接口，需签名） ---------------- */
 
-async function engineSigned(path, params) {
+async function engineSigned(path, params, body, headers) {
   const eng = getEngine();
   if (!eng) throw new Error('引擎不可用');
   await eng.start();
-  return eng.request('signed', { path, params }, 60000);
+  return eng.request('signed', { path, params: params || {}, body: body, headers: headers || {} }, 60000);
+}
+
+const SHELF_QUERY = 'aid=1967&iid=0&version_code=57700&update_version_code=57700';
+
+function shelfHeaders(session, withOrigin) {
+  const h = {
+    Accept: 'application/json',
+    Cookie: session.cookie,
+    Referer: 'https://fanqienovel.com/',
+  };
+  if (withOrigin) h.Origin = 'https://fanqienovel.com';
+  return h;
+}
+
+function parseShelfResponse(body) {
+  let json;
+  try { json = JSON.parse(body || '{}'); } catch (e) { throw new Error('官方书架返回异常'); }
+  const code = Number(json.code);
+  if (code === 101119 || code === 101108 || code === -1 || (json.message && /登录/.test(json.message))) {
+    throw new Error('请先登录番茄账号（登录状态可能已过期）');
+  }
+  if (code !== 0) throw new Error(json.message || ('官方书架接口失败（' + code + '）'));
+  return json;
+}
+
+function normalizeShelfEntry(row, groups) {
+  const r = row || {};
+  const id = String(r.book_id || r.bookId || '').trim();
+  if (!id) return null;
+  const type = Number(r.book_type || r.bookType || 0) || 0;
+  if (type !== 0) return null; // 小说书架只展示阅读类，听书/短剧不混进来
+  const groupId = String(r.group_id || r.groupId || '');
+  return {
+    bookId: id,
+    title: r.book_name || r.bookName || r.title || '',
+    author: r.author || r.author_name || r.authorName || '',
+    cover: r.thumb_url || r.thumbUrl || r.thumb_uri || r.thumbUri || '',
+    category: r.category_name || r.category || r.categoryName || '',
+    words: Number(r.word_number || r.wordNumber || 0) || 0,
+    score: r.score || '',
+    lastItemId: String(r.last_chapter_item_id || r.lastChapterItemId || r.item_id || r.itemId || ''),
+    groupId,
+    groupName: r.group_name || r.groupName || (groups && groups[groupId]) || '',
+    addShelfTime: Number(r.add_shelf_time || r.addShelfTime || 0) || 0,
+    official: true,
+  };
+}
+
+function shelfMetaFromDetail(row) {
+  const r = row || {};
+  const id = String(r.book_id || r.bookId || '');
+  if (!id) return null;
+  return {
+    bookId: id,
+    title: r.book_name || r.bookName || r.title || '',
+    author: r.author || r.author_name || r.authorName || '',
+    cover: r.thumb_url || r.thumbUrl || r.thumb_uri || r.thumbUri || '',
+    category: r.category || r.category_name || r.categoryName || '',
+    words: Number(r.word_number || r.wordNumber || 0) || 0,
+    score: r.score || '',
+  };
+}
+
+async function hydrateShelfBooks(session, entries) {
+  const headers = shelfHeaders(session, true);
+  const meta = {};
+  const ids = entries.map((e) => e.bookId);
+
+  // 批量取详情（社区实测接口，分批 50）
+  for (let i = 0; i < entries.length; i += 50) {
+    const chunk = entries.slice(i, i + 50);
+    try {
+      const res = await fq.httpPost(
+        'https://fanqienovel.com/api/bookshelf/multidetail',
+        { books: chunk.map((e) => ({ book_id: e.bookId, item_id: e.lastItemId || '' })) },
+        { headers, timeout: 20000 }
+      );
+      const json = parseShelfResponse(res.body);
+      const list = (json.data && (json.data.detail_list || json.data.detailList)) || [];
+      for (const row of list) {
+        const m = shelfMetaFromDetail(row);
+        if (m && m.title) meta[m.bookId] = m;
+      }
+    } catch (e) {
+      if (/登录/.test(e.message)) throw e;
+      console.log('[shelf] multidetail failed: ' + e.message);
+    }
+  }
+
+  // 缺元数据的再用 simple/info 兜底
+  const missing = ids.filter((id) => !meta[id] || !meta[id].title);
+  if (missing.length) {
+    try {
+      const res = await fq.httpPost(
+        'https://fanqienovel.com/api/book/simple/info',
+        { book_ids: missing },
+        { headers, timeout: 20000 }
+      );
+      const json = parseShelfResponse(res.body);
+      const list = (json.data && (json.data.bookList || json.data.book_list)) || [];
+      for (const row of list) {
+        const m = shelfMetaFromDetail(row);
+        if (m && m.title) meta[m.bookId] = m;
+      }
+    } catch (e) {
+      if (/登录/.test(e.message)) throw e;
+      console.log('[shelf] simple info failed: ' + e.message);
+    }
+  }
+
+  return entries.map((e) => {
+    const m = meta[e.bookId] || {};
+    return {
+      ...e,
+      title: m.title || e.title || ('书籍 ' + e.bookId.slice(-6)),
+      author: m.author || e.author || '',
+      cover: fixCover(m.cover || e.cover || ''),
+      category: m.category || e.category || '',
+      words: m.words || e.words || 0,
+      score: m.score || e.score || '',
+    };
+  });
+}
+
+async function officialShelfInfo() {
+  const session = loadSession();
+  if (!session.cookie) throw new Error('请先登录番茄账号');
+  const res = await fq.httpGet(
+    'https://fanqienovel.com/reading/bookapi/bookshelf/info/v:version/?' + SHELF_QUERY,
+    { headers: shelfHeaders(session, false), timeout: 20000 }
+  );
+  const json = parseShelfResponse(res.body);
+  const data = json.data || {};
+  const groups = {};
+  const groupRows = Array.isArray(data.group_data) ? data.group_data : (Array.isArray(data.groupData) ? data.groupData : []);
+  for (const g of groupRows) groups[String(g.id || g.group_id || '')] = g.name || g.group_name || '';
+  const rows = Array.isArray(data.book_shelf_info) ? data.book_shelf_info : (Array.isArray(data.bookShelfInfo) ? data.bookShelfInfo : []);
+  const seen = new Set();
+  const entries = [];
+  for (const row of rows) {
+    const e = normalizeShelfEntry(row, groups);
+    if (e && !seen.has(e.bookId)) { seen.add(e.bookId); entries.push(e); }
+  }
+  return hydrateShelfBooks(session, entries);
+}
+
+async function officialShelfMutation(kind, book) {
+  const session = loadSession();
+  if (!session.cookie) throw new Error('请先登录番茄账号');
+  const id = String(book.bookId || book.book_id || '').trim();
+  if (!id) throw new Error('缺少书籍 ID');
+  const item = {
+    asterisked: false,
+    modify_time: Date.now(),
+    book_type: 0,
+    book_id: id,
+  };
+  if (kind !== 'add') item.remove_type = 1;
+  const payload = kind === 'add'
+    ? { identify_data: [item], add_book_source: 0 }
+    : { identify_data: [item] };
+  const res = await fq.httpPost(
+    'https://fanqienovel.com/reading/bookapi/bookshelf/' + (kind === 'add' ? 'add' : 'delete') + '/v:version/?' + SHELF_QUERY,
+    payload,
+    { headers: shelfHeaders(session, true), timeout: 20000 }
+  );
+  const json = parseShelfResponse(res.body);
+  return json;
 }
 
 function findComicImages(node) {
@@ -693,6 +861,38 @@ const server = http.createServer(async (req, res) => {
           error: '正文获取失败',
           hint: 'App 接口：' + engineErr + '；网页兜底：' + (e.message || e) + '。常见原因：设备被限流（等 30 秒重试）、章节需登录/付费、或接口变动。',
         }, 502);
+      }
+    }
+
+    if (pathname === '/api/official-shelf') {
+      try {
+        const books = await officialShelfInfo();
+        return sendJson(res, { ok: true, books });
+      } catch (e) {
+        const status = /登录/.test(e.message) ? 401 : 502;
+        return sendJson(res, { ok: false, error: e.message, hint: status === 401 ? '请先登录番茄账号' : '官方书架接口暂时不可用，请稍后重试' }, status);
+      }
+    }
+
+    if (pathname === '/api/official-shelf/add' && req.method === 'POST') {
+      try {
+        const body = await readBody(req);
+        await officialShelfMutation('add', body.book || body);
+        return sendJson(res, { ok: true });
+      } catch (e) {
+        const status = /登录/.test(e.message) ? 401 : 502;
+        return sendJson(res, { ok: false, error: e.message, hint: status === 401 ? '请先登录番茄账号' : '加入官方书架失败，请稍后重试' }, status);
+      }
+    }
+
+    if (pathname === '/api/official-shelf/remove' && req.method === 'POST') {
+      try {
+        const body = await readBody(req);
+        await officialShelfMutation('remove', body.book || body);
+        return sendJson(res, { ok: true });
+      } catch (e) {
+        const status = /登录/.test(e.message) ? 401 : 502;
+        return sendJson(res, { ok: false, error: e.message, hint: status === 401 ? '请先登录番茄账号' : '移出官方书架失败，请稍后重试' }, status);
       }
     }
 

@@ -422,7 +422,7 @@ namespace FanqieReader
 
         /* ---------------- 在线更新（GitHub Releases） ---------------- */
 
-        private const string AppVersion = "1.4.6";
+        private const string AppVersion = "1.4.7";
         private const string LatestReleaseUrl = "https://api.github.com/repos/SouthernPoleStar/Fanqie/releases/latest";
         private static bool _updateChecking = false;
 

@@ -8,9 +8,9 @@
 
 仓库只放源码，二进制产物统一发在 [Releases](https://github.com/SouthernPoleStar/Fanqie/releases)：
 
-- 安装版（推荐）：[FanqieReader-1.4.6-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.6/FanqieReader-1.4.6-setup.exe)
+- 安装版（推荐）：[FanqieReader-1.4.7-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7/FanqieReader-1.4.7-setup.exe)
   装到 `C:\Program Files (x86)\FanqieReader`，带开始菜单/桌面快捷方式，控制面板可卸载
-- 免安装版：[FanqieReader-1.4.6-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.6/FanqieReader-1.4.6-portable.zip)
+- 免安装版：[FanqieReader-1.4.7-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7/FanqieReader-1.4.7-portable.zip)
   解压后直接运行 `FanqieReader.exe`
 
 > 未签名，Windows 会提示「未知发布者」；运行时需要 WebView2（Win11 自带）。
@@ -39,7 +39,7 @@
 - **动效**：视图切换淡入上浮、卡片逐条浮现、按钮按压缩放、抽屉/弹窗缓动、听书段落呼吸高亮；系统开启「减少动画」时自动关闭
 
 - **搜索**：书名 / 作者，支持加载更多；也可粘贴番茄链接或书籍 ID
-- **书架**：封面网格、继续阅读、章节与滚动位置本地保存
+- **书架**：本地书架与番茄官方书架双模式；官方书架支持查看、加入和移出（需登录账号）；本地书架保存封面网格、继续阅读、章节与滚动位置
 - **阅读**：深夜 / 纸白 / 羊皮 / 护眼四主题，字号、行距、宋体/黑体可调
 - **听书**：调用 Windows 系统中文语音逐段朗读，段落高亮、自动翻章
 - **登录 / 评论**：内嵌官方登录窗口，登录后可看书籍评论、本章评论并发表评论
@@ -90,7 +90,7 @@ tools/                  构建脚本
 python tools/make-icon.py
 # 3) 打包程序目录（产出 dist/ 与免安装 zip）
 powershell -ExecutionPolicy Bypass -File tools/build.ps1
-# 4) 打安装包（产出 dist/番茄阅读器-1.4.6-setup.exe）
+# 4) 打安装包（产出 dist/番茄阅读器-1.4.7-setup.exe）
 powershell -ExecutionPolicy Bypass -File tools/build-setup.ps1
 ```
 

@@ -74,6 +74,11 @@
             <p class="sub" id="home-sub">在电脑上，安静地看番茄</p>
           </div>
           <div class="head-actions">
+            <div class="seg" id="shelf-mode">
+              <button data-mode="local" class="active">本地书架</button>
+              <button data-mode="official">官方书架</button>
+            </div>
+            <button class="btn ghost hidden" id="btn-refresh-official">刷新</button>
             <button class="btn ghost" id="btn-import-file">导入 TXT / EPUB</button>
             <button class="btn ghost" id="btn-import">粘贴链接 / ID</button>
           </div>
@@ -87,6 +92,17 @@
           <h3>书架是空的</h3>
           <p>去「发现」看看热榜，或者搜索一本喜欢的书</p>
           <button class="btn primary" id="btn-go-search">去搜索</button>
+        </div>
+
+        <div id="official-shelf-wrap" class="hidden">
+          <div class="sub" id="official-status" style="margin: 4px 0 14px"></div>
+          <div class="grid" id="official-shelf-grid"></div>
+          <div class="empty hidden" id="official-empty">
+            <div class="empty-mark">⇩</div>
+            <h3 id="official-empty-title">登录后查看官方书架</h3>
+            <p id="official-empty-desc">登录番茄账号后，官方书架里的书会显示在这里</p>
+            <button class="btn primary hidden" id="btn-official-action">登录</button>
+          </div>
         </div>
       </section>
 

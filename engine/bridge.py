@@ -62,7 +62,7 @@ def main():
                 title, text, dev = F.fetch_one(pool, str(cmd["bookId"]), str(cmd["itemId"]))
                 emit({"id": req_id, "ok": True, "title": title or "", "text": text})
             elif op == "signed":
-                # 通用签名请求：给漫画等 App 接口用
+                # 通用签名请求：漫画、官方书架等 App 接口共用
                 dev = pool.acquire()
                 if dev is None:
                     pool.ensure(1)
@@ -73,7 +73,13 @@ def main():
                 for k, v in (cmd.get("params") or {}).items():
                     pairs.append((str(k), str(v)))
                 path = str(cmd["path"])
-                status, raw = F._send(path, pairs, dev.profile(), debug=False)
+                body = cmd.get("body")
+                if body is not None and not isinstance(body, (str, bytes)):
+                    body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                elif isinstance(body, str):
+                    body = body.encode("utf-8")
+                extra_headers = cmd.get("headers") or {}
+                status, raw = F._send(path, pairs, dev.profile(), body=body, debug=False, extra_headers=extra_headers)
                 text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
                 try:
                     data = json.loads(text)

@@ -18,6 +18,8 @@ const state = {
   search: { kw: '', list: [], offset: 0, hasMore: false, loading: false },
   tts: { playing: false, idx: 0 },
   session: { loggedIn: false, name: '', avatar: '' },
+  shelfMode: 'local',
+  official: { books: [], loading: false, loaded: false, error: '' },
   comments: { open: false, itemId: '', offset: 0, list: [], hasMore: false, loading: false },
   cache: new Map(),
   saveTimer: null,
@@ -184,7 +186,7 @@ function progressOf(bookId) {
 function renderShelf() {
   const shelf = state.store.shelf || [];
   const grid = $('#shelf-grid');
-  $('#shelf-empty').classList.toggle('hidden', shelf.length > 0);
+  const officialMode = state.shelfMode === 'official';
   grid.innerHTML = shelf
     .map((b) => {
       const p = progressOf(b.bookId);
@@ -195,8 +197,169 @@ function renderShelf() {
       </div>`;
     })
     .join('');
+  grid.classList.toggle('hidden', officialMode);
+  const empty = $('#shelf-empty');
+  if (empty) empty.classList.toggle('hidden', officialMode || shelf.length > 0);
+  const officialWrap = $('#official-shelf-wrap');
+  if (officialWrap) officialWrap.classList.toggle('hidden', !officialMode);
+  $$('#shelf-mode button').forEach((el) => el.classList.toggle('active', el.dataset.mode === (officialMode ? 'official' : 'local')));
+  const refreshBtn = $('#btn-refresh-official');
+  if (refreshBtn) refreshBtn.classList.toggle('hidden', !officialMode);
   renderContinue();
+  renderOfficialShelf();
   refreshStats();
+}
+
+function renderOfficialShelf() {
+  const grid = $('#official-shelf-grid');
+  if (!grid) return;
+  const empty = $('#official-empty');
+  const status = $('#official-status');
+  const action = $('#btn-official-action');
+  const o = state.official;
+
+  if (!state.session.loggedIn) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    $('#official-empty-title').textContent = '登录后查看官方书架';
+    $('#official-empty-desc').textContent = '登录番茄账号后，官方书架里的书会显示在这里';
+    action.textContent = '登录';
+    action.dataset.action = 'login';
+    action.classList.remove('hidden');
+    status.textContent = '';
+    return;
+  }
+
+  if (o.loading && !o.books.length) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    $('#official-empty-title').textContent = '正在读取官方书架…';
+    $('#official-empty-desc').textContent = '正在同步账号书架';
+    action.classList.add('hidden');
+    status.textContent = '';
+    return;
+  }
+
+  if (o.error) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    $('#official-empty-title').textContent = '官方书架加载失败';
+    $('#official-empty-desc').textContent = o.error;
+    action.textContent = '重试';
+    action.dataset.action = 'retry';
+    action.classList.remove('hidden');
+    status.textContent = '';
+    return;
+  }
+
+  if (!o.books.length) {
+    grid.innerHTML = '';
+    empty.classList.remove('hidden');
+    $('#official-empty-title').textContent = '官方书架是空的';
+    $('#official-empty-desc').textContent = '在书籍详情里点「加入官方书架」，这里会出现同步结果';
+    action.classList.add('hidden');
+    status.textContent = '';
+    return;
+  }
+
+  empty.classList.add('hidden');
+  action.classList.add('hidden');
+  status.textContent = `已同步 ${o.books.length} 本 · 右键书籍可查看操作`;
+  grid.innerHTML = o.books
+    .map((b) => {
+      const p = progressOf(b.bookId);
+      return `<div class="book-card official" data-book="${esc(b.bookId)}" data-official="1">
+        ${cover(b.cover, 'book-cover')}
+        <button class="official-remove" data-remove="${esc(b.bookId)}" title="移出官方书架">×</button>
+        <div class="t">${esc(b.title)}</div>
+        <div class="a">${esc(b.author || '')}${p && p.itemId ? ' · 读到 ' + esc(p.title || '') : ''}</div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function loadOfficialShelf(force) {
+  if (!state.session.loggedIn) {
+    state.official = { books: [], loading: false, loaded: false, error: '' };
+    renderOfficialShelf();
+    return;
+  }
+  if (state.official.loading) return;
+  if (state.official.loaded && !force) { renderOfficialShelf(); return; }
+  state.official.loading = true;
+  state.official.error = '';
+  renderOfficialShelf();
+  try {
+    const data = await api('/api/official-shelf');
+    state.official.books = data.books || [];
+    state.official.loaded = true;
+  } catch (e) {
+    state.official.books = [];
+    state.official.loaded = false;
+    state.official.error = e.message;
+    if (/登录|过期/.test(e.message)) {
+      state.session = { loggedIn: false, name: '', avatar: '' };
+      renderSession();
+    }
+  } finally {
+    state.official.loading = false;
+    renderOfficialShelf();
+  }
+}
+
+function setShelfMode(mode) {
+  state.shelfMode = mode === 'official' ? 'official' : 'local';
+  renderShelf();
+  if (state.shelfMode === 'official') loadOfficialShelf(false);
+}
+
+async function toggleOfficialShelf(book) {
+  if (!book) return;
+  if (book.local) return toast('本地书不能加入官方书架');
+  if (!state.session.loggedIn) {
+    toast('请先登录番茄账号');
+    onLoginClick();
+    return;
+  }
+  const inOfficial = (state.official.books || []).some((b) => String(b.bookId) === String(book.bookId));
+  const action = inOfficial ? 'remove' : 'add';
+  try {
+    await api('/api/official-shelf/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: {
+        bookId: book.bookId,
+        title: book.title,
+        author: book.author || '',
+        cover: book.cover || '',
+        abstract: book.abstract || '',
+        category: book.category || '',
+      } }),
+    });
+    toast(inOfficial ? '已移出官方书架' : '已加入官方书架');
+    state.official.loaded = false;
+    if (state.shelfMode === 'official') await loadOfficialShelf(true);
+    else if (state.session.loggedIn) loadOfficialShelf(false);
+  } catch (e) {
+    toast('官方书架操作失败：' + e.message);
+  }
+}
+
+async function removeOfficialShelf(bookId) {
+  if (!state.session.loggedIn) return toast('请先登录番茄账号');
+  if (!confirm('从官方书架移出这本书？')) return;
+  try {
+    await api('/api/official-shelf/remove', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ book: { bookId: String(bookId) } }),
+    });
+    state.official.books = (state.official.books || []).filter((b) => String(b.bookId) !== String(bookId));
+    renderOfficialShelf();
+    toast('已移出官方书架');
+  } catch (e) {
+    toast('移出失败：' + e.message);
+  }
 }
 
 function renderContinue() {
@@ -209,7 +372,7 @@ function renderContinue() {
       if (!target || (p.at || 0) > (target.p.at || 0)) target = { b, p };
     }
   }
-  if (!target) {
+  if (!target || state.shelfMode === 'official') {
     box.classList.add('hidden');
     return;
   }
@@ -733,6 +896,11 @@ async function loadSession() {
     state.session = { loggedIn: false, name: '', avatar: '' };
   }
   renderSession();
+  if (state.session.loggedIn) loadOfficialShelf(false);
+  else {
+    state.official = { books: [], loading: false, loaded: false, error: '' };
+    renderOfficialShelf();
+  }
 }
 
 function renderSession() {
@@ -764,7 +932,9 @@ function onLoginClick() {
   if (state.session.loggedIn) {
     api('/api/logout', { method: 'POST' }).then(() => {
       state.session = { loggedIn: false, name: '', avatar: '' };
+      state.official = { books: [], loading: false, loaded: false, error: '' };
       renderSession();
+      renderShelf();
       toast('已退出登录');
     });
     return;
@@ -783,6 +953,7 @@ window.__onLogin = async function () {
   if (state.session.loggedIn) {
     toast('登录成功：' + (state.session.name || '已登录'));
     if (state.comments.open) loadComments(true);
+    if (state.shelfMode === 'official') loadOfficialShelf(true);
   }
 };
 
@@ -984,10 +1155,11 @@ function openMoreMenu(anchor) {
   const book = state.book;
   if (!book) return;
   const r = anchor.getBoundingClientRect();
+  const inOfficial = (state.official.books || []).some((b) => String(b.bookId) === String(book.bookId));
   showCtx(r.left, r.bottom + 6, [
     { label: '书评', action: function () { if (book.local) return toast('本地书没有书评'); openComments('book', book.bookId); } },
     { label: '缓存离线', action: function () { startExport(true); } },
-    { label: '加入官方书架', action: function () { toast('需要在「登录」后由官方接口同步，当前版本暂未支持'); } },
+    { label: inOfficial ? '移出官方书架' : '加入官方书架', action: function () { toggleOfficialShelf(book).then(() => { $('#btn-add-shelf').textContent = inShelf(book.bookId) ? '已在书架' : '加入书架'; }); } },
     { label: '下载封面', action: downloadCover },
     { label: '编辑简介', action: editAbstract },
     { label: '复制 ID', action: function () { copyText(book.bookId); } },
@@ -1165,6 +1337,12 @@ function bind() {
     show('search');
     $('#search-input').focus();
   });
+  $$('#shelf-mode button').forEach((btn) => btn.addEventListener('click', () => setShelfMode(btn.dataset.mode)));
+  $('#btn-refresh-official').addEventListener('click', () => loadOfficialShelf(true));
+  $('#btn-official-action').addEventListener('click', function () {
+    if (this.dataset.action === 'login') onLoginClick();
+    else loadOfficialShelf(true);
+  });
 
   // 书架 / 榜单 / 搜索结果 点击
   $('#btn-import-file').addEventListener('click', function () {
@@ -1193,6 +1371,11 @@ function bind() {
   });
 
   document.body.addEventListener('click', (e) => {
+    const officialRemove = e.target.closest('.official-remove');
+    if (officialRemove) {
+      e.stopPropagation();
+      return removeOfficialShelf(officialRemove.dataset.remove);
+    }
     const comicCh = e.target.closest('.chip-comic');
     if (comicCh) return loadComicChapter(state.comic && state.comic.bookId, comicCh.dataset.item);
     const shelfCard = e.target.closest('.book-card');
@@ -1208,6 +1391,19 @@ function bind() {
     const cp = e.target.closest('.cp-item');
     if (cp) return openReader(state.book.bookId, cp.dataset.item);
   });
+
+  const officialGrid = $('#official-shelf-grid');
+  if (officialGrid) {
+    officialGrid.addEventListener('contextmenu', function (e) {
+      const card = e.target.closest('.book-card');
+      if (!card) return;
+      e.preventDefault();
+      showCtx(e.clientX, e.clientY, [
+        { label: '打开书籍', action: function () { openBook(card.dataset.book); } },
+        { label: '移出官方书架', danger: true, action: function () { removeOfficialShelf(card.dataset.book); } },
+      ]);
+    });
+  }
 
   // 搜索
   $('#search-btn').addEventListener('click', () => doSearch($('#search-input').value));
