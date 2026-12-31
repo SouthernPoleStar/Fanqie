@@ -12,8 +12,9 @@
   装到 `C:\Program Files (x86)\FanqieReader`，带开始菜单/桌面快捷方式，控制面板可卸载
 - 免安装版：[FanqieReader-1.4.7-Must.be.updated-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7-Must.be.updated/FanqieReader-1.4.7-Must.be.updated-portable.zip)
   解压后直接运行 `FanqieReader.exe`
+- **Android 版**：[FanqieReader-Android-debug.apk](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7-android/FanqieReader-Android-debug.apk)（40 MB，Android 8.0+ / 64 位，debug 签名，详见下方「安卓端」）
 
-> 本版本为强制更新版本：1.4.6 及更早版本启动时会要求升级后才能继续使用。
+> Windows 端本版本为强制更新版本：1.4.6 及更早版本启动时会要求升级后才能继续使用。
 
 > 未签名，Windows 会提示「未知发布者」；运行时需要 WebView2（Win11 自带）。
 
