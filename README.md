@@ -1,6 +1,6 @@
 # 番茄阅读器 · Fanqie Reader
 
-一个 Windows 桌面端的第三方番茄小说阅读器：无广告、可听书、支持登录看评论、支持漫画。
+一个第三方番茄小说阅读器，提供 **Windows 桌面端** 与 **Android 移动端**（`android/`）：无广告、可听书、支持登录看评论、支持漫画。
 
 > 个人自用工具，非官方客户端。正文来自番茄官方 App 接口，请支持正版。
 
@@ -16,6 +16,41 @@
 > 本版本为强制更新版本：1.4.6 及更早版本启动时会要求升级后才能继续使用。
 
 > 未签名，Windows 会提示「未知发布者」；运行时需要 WebView2（Win11 自带）。
+
+## 界面预览（Android）
+
+| 书架（官方书架 · 一排 3 本） | 书籍详情 |
+| --- | --- |
+| ![书架](docs/screenshots/android-01-shelf.jpg) | ![书籍详情](docs/screenshots/android-02-detail.jpg) |
+
+| 发现 · 巅峰榜 | 阅读器 |
+| --- | --- |
+| ![发现](docs/screenshots/android-03-discover.jpg) | ![阅读器](docs/screenshots/android-04-reader.jpg) |
+
+| 搜索 |
+| --- |
+| ![搜索](docs/screenshots/android-05-search.jpg) |
+
+## 安卓端（`android/`）
+
+Android 8.0+（minSdk 26 / target 34），Kotlin + WebView 宿主，复用桌面端的 `ui/` 与 `resources/glyphmap.json`，通过 Chaquopy 内嵌 Python 3.11 **原样运行 `engine/fanqie_all.py`**，因此接口正文加速、签名搜索与漫画图源与主线的签名协议保持一致。
+
+与桌面端的差异：
+
+- 去掉 Node.js 本地 HTTP 服务，由 `android-api.js` 在 WebView 内实现同一套 `/api/*` 路由；网络请求经 `NativeBridge.kt` 原生代理
+- Cookie 用 Android Keystore AES-GCM 加密（对应桌面版 DPAPI）；文件导入/导出走 SAF；听书调用系统 `TextToSpeech`
+- 布局按手机适配：底部导航、书架一排 3 本、刘海屏安全区；漫画直接读取引擎返回的图片流
+
+构建（需 Android SDK 34，首次构建会下载 Gradle 8.9 与 Chaquopy 运行时）：
+
+```bash
+cd android
+./gradlew assembleDebug
+# 产物：android/app/build/outputs/apk/debug/app-debug.apk
+# 安装：adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+> 仅打包 `arm64-v8a` / `x86_64` ABI；APK 为 debug 签名，仅供个人自测。
 
 ## 安全设计
 
@@ -77,6 +112,10 @@ engine/bridge.py        引擎桥接脚本
 engine/fanqie_all.py    官方 App 接口实现（Apache-2.0）
 resources/glyphmap.json 字形签名 → 汉字映射表（正文反混淆兜底用）
 tools/                  构建脚本
+android/                Android 端工程（Kotlin + WebView + Chaquopy 内嵌签名引擎）
+android/app/src/main/python/android_engine.py  Python 引擎的安卓适配层
+android/app/src/main/assets/ui/android-api.js  浏览器侧 API 路由适配层
+docs/screenshots/       Android 端界面预览图
 ```
 
 ## 构建

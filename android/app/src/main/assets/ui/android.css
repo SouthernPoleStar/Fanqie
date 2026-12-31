@@ -1,0 +1,107 @@
+/* 安卓端适配：隐藏桌面窗口按钮，侧栏改为底部导航，适配刘海屏与安全区 */
+html, body {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  box-sizing: border-box;
+}
+
+.titlebar, .tb-btns { display: none !important; }
+
+.app {
+  display: flex;
+  flex-direction: column-reverse;
+  height: 100%;
+  width: 100%;
+}
+
+.sidebar {
+  width: 100%;
+  flex: 0 0 auto;
+  order: 2;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  border-right: none;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.brand, .sidebar-foot, .user-name { display: none !important; }
+
+.nav-item {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 52px;
+  padding: 6px 2px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 10px;
+  font-size: 10px;
+}
+
+.nav-item svg { width: 19px; height: 19px; }
+.nav-item span { display: block !important; font-size: 10px; line-height: 1; }
+
+.user-row {
+  margin: 0 0 0 4px;
+  padding: 4px;
+  gap: 4px;
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+}
+
+.user-avatar { width: 30px; height: 30px; flex-basis: 30px; font-size: 13px; }
+.user-row .mini-btn {
+  padding: 6px 8px;
+  font-size: 11px;
+  min-height: 30px;
+}
+
+.main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+
+.view { padding: 18px 16px 40px; max-width: 100%; }
+.view-head { margin-bottom: 16px; flex-wrap: wrap; }
+.view-head h1 { font-size: 22px; }
+.head-actions { flex-wrap: wrap; }
+.btn, .mini-btn, input, select, textarea { min-height: 40px; }
+
+/* 书架：固定一排 3 本，缩小封面与文字 */
+.grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+.book-cover { border-radius: 9px; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); }
+.book-card .t { margin-top: 7px; font-size: 12px; line-height: 1.35; }
+.book-card .a { margin-top: 2px; font-size: 11px; }
+.cover-ph { font-size: 22px; }
+.official-remove { width: 22px; height: 22px; top: 4px; right: 4px; font-size: 14px; }
+.rank-row, .result-row { padding: 10px; }
+
+/* 阅读器 */
+.reader-head { padding-top: calc(10px + env(safe-area-inset-top)); height: auto; min-height: 58px; }
+.reader-body { padding: 22px 18px calc(140px + env(safe-area-inset-bottom)); }
+.reader-pill { bottom: calc(16px + env(safe-area-inset-bottom)); width: min(94vw, 460px); justify-content: space-between; }
+.pill-btn { padding: 8px 10px; }
+.pill-progress { width: 76px; }
+.drawer { width: min(360px, 92vw); padding-top: env(safe-area-inset-top); }
+
+/* 弹窗 */
+.modal-mask, .overlay, #modal-export, #modal-import, #modal-settings {
+  padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+}
+.modal, .modal-card, .dialog {
+  width: min(94vw, 460px);
+  max-height: 86vh;
+  overflow-y: auto;
+}
+
+/* 按钮禁用桌面 hover 粘滞 */
+.btn:hover, .pill-btn:hover, .nav-item:hover { filter: none; }

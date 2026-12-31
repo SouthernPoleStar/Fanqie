@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">番茄阅读器</string>
+    <string name="title_login">登录番茄账号</string>
+    <string name="title_comic">漫画阅读</string>
+    <string name="pick_file">选择 TXT / EPUB 文件</string>
+    <string name="pick_save">保存文件到</string>
+    <string name="pick_dir">选择导出目录</string>
+</resources>

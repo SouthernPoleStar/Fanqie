@@ -9,10 +9,15 @@ out/
 *.zip
 *.msi
 
-# 运行时依赖（构建时下载）
-node_modules/
-python/
-runtime/
+# 运行时依赖（构建时下载，仅根目录）
+/node_modules/
+/python/
+/runtime/
+
+# Android 构建缓存与本地配置
+android/.gradle/
+android/.idea/
+android/local.properties
 
 # 运行时数据
 data/

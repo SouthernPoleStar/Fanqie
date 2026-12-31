@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 书本轮廓 -->
+    <path
+        android:fillColor="#FFF3E6"
+        android:pathData="M27,31h24c3,0 5,2 5,5v41c0,-3 -2,-5 -5,-5H27z" />
+    <path
+        android:fillColor="#FFF3E6"
+        android:pathData="M81,31H57c-3,0 -5,2 -5,5v41c0,-3 2,-5 5,-5h24z" />
+    <path
+        android:fillColor="#E8613C"
+        android:pathData="M41,42h4v4h-4zM41,50h4v4h-4zM63,42h4v4h-4zM63,50h4v4h-4z" />
+</vector>
