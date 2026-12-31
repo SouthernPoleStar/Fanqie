@@ -2524,7 +2524,7 @@ def search_books(keyword, limit=10):
                 "book_id": str(b.get("book_id")),
                 "name": b.get("book_name"),
                 "author": b.get("author") or "未知",
-                "status": "连载中" if str(b.get("creation_status")) == "0" else "已完结",
+                "status": "已完结" if str(b.get("creation_status")) == "0" else ("连载中" if str(b.get("creation_status")) == "1" else ""),
                 "serial_count": b.get("serial_count") or "?",
                 "read_count": b.get("read_count") or 0,
                 "abstract": (b.get("abstract") or "").replace("\n", " ")[:52],

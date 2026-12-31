@@ -90,7 +90,7 @@
       category: parseCategory(d.category || d.categoryV2),
       words: d.wordNumber || 0,
       readCount: d.readCount || 0,
-      status: String(d.creationStatus) === '1' ? '已完结' : '连载中',
+      status: String(d.creationStatus) === '0' ? '已完结' : (String(d.creationStatus) === '1' ? '连载中' : ''),
       lastChapter: d.lastChapterTitle || '',
     };
   }

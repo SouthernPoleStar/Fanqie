@@ -1372,6 +1372,7 @@ function bind() {
     b.postMessage('pickopen');
   });
   $('#btn-more').addEventListener('click', function (e) { openMoreMenu(e.currentTarget); });
+  $('#btn-search-more').addEventListener('click', function () { doSearch(state.search.kw, true); });
   $('#btn-pick-dir').addEventListener('click', function () {
     const b = bridge();
     if (!b) return toast('需要在客户端里使用');

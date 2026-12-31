@@ -167,7 +167,7 @@
       abstract: it.abstract || '',
       category: it.category || '',
       score: it.score || '',
-      status: String(it.creation_status) === '1' ? '已完结' : '连载中',
+      status: String(it.creation_status) === '0' ? '已完结' : (String(it.creation_status) === '1' ? '连载中' : ''),
     }));
     return { list, hasMore: Boolean(data.has_more), nextOffset: data.offset || (offset || 0) + list.length };
   }
