@@ -12,8 +12,8 @@ android {
         applicationId = "com.fanqiereader.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.4.8-android"
+        versionCode = 3
+        versionName = "1.4.8-android-dpi"
         resourceConfigurations += listOf("zh-rCN", "en")
         ndk {
             // 只打包 64 位运行时：覆盖现代真机与 x86_64 模拟器，控制 APK 体积

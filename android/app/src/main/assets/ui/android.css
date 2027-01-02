@@ -68,13 +68,18 @@ body {
   min-height: 30px;
 }
 
-.main { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.main { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 
-.view { padding: 18px 16px 40px; max-width: 100%; }
+.view { padding: 18px 16px 40px; max-width: 100%; min-width: 0; overflow-x: hidden; }
 .view-head { margin-bottom: 16px; flex-wrap: wrap; }
 .view-head h1 { font-size: 22px; }
 .head-actions { flex-wrap: wrap; }
-.btn, .mini-btn, input, select, textarea { min-height: 40px; }
+.btn, .mini-btn, input, select, textarea { min-height: 40px; max-width: 100%; }
+
+/* 高 DPI / 系统显示放大时，避免固定宽度控件挤出卡片 */
+.setting-block { min-width: 0; max-width: 100%; }
+.row input[type=range] { min-width: 0; }
+.stepper, .seg { flex: 0 0 auto; max-width: 100%; }
 
 /* 书架：固定一排 3 本，缩小封面与文字 */
 .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
@@ -105,3 +110,20 @@ body {
 
 /* 按钮禁用桌面 hover 粘滞 */
 .btn:hover, .pill-btn:hover, .nav-item:hover { filter: none; }
+
+/* 窄视口（高 DPI + 系统显示放大）进一步收紧，保证设置行不溢出 */
+@media (max-width: 380px) {
+  .view { padding: 14px 12px 32px; }
+  .setting-block { padding: 14px 14px; }
+  .row { gap: 6px 8px; }
+  .row label { flex-basis: 66px; min-width: 54px; }
+  .range-val { min-width: 34px; }
+  .stepper button { width: 28px; height: 28px; }
+  .seg button { padding: 6px 10px; }
+}
+
+/* 大屏手机 / 折叠屏展开 / 平板：内容居中限宽，底部导航同样收拢 */
+@media (min-width: 600px) {
+  .view { max-width: 760px; margin: 0 auto; }
+  .sidebar { padding-left: max(8px, calc((100% - 760px) / 2)); padding-right: max(8px, calc((100% - 760px) / 2)); }
+}

@@ -85,6 +85,11 @@ class MainActivity : AppCompatActivity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 mediaPlaybackRequiresUserGesture = false
                 userAgentString = "$userAgentString FanqieAndroid/${BuildConfig.VERSION_NAME}"
+                // 按 viewport meta 的 width=device-width 布局，锁定文本缩放，
+                // 避免高 DPI 手机的系统显示/字体放大把 CSS 布局撑出屏幕
+                useWideViewPort = true
+                loadWithOverviewMode = false
+                textZoom = 100
                 setSupportZoom(false)
                 builtInZoomControls = false
                 displayZoomControls = false
