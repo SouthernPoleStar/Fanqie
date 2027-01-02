@@ -8,12 +8,12 @@
 
 仓库只放源码，二进制产物统一发在 [Releases](https://github.com/SouthernPoleStar/Fanqie/releases)：
 
-- 安装版（推荐）：[FanqieReader-1.4.7-Must.be.updated-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7-Must.be.updated/FanqieReader-1.4.7-Must.be.updated-setup.exe)
+- 安装版（推荐）：[FanqieReader-1.4.9-glass-setup.exe](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.9-glass/FanqieReader-1.4.9-glass-setup.exe)
   装到 `C:\Program Files (x86)\FanqieReader`，带开始菜单/桌面快捷方式，控制面板可卸载
-- 免安装版：[FanqieReader-1.4.7-Must.be.updated-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7-Must.be.updated/FanqieReader-1.4.7-Must.be.updated-portable.zip)
+- 免安装版：[FanqieReader-1.4.9-glass-portable.zip](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.9-glass/FanqieReader-1.4.9-glass-portable.zip)
   解压后直接运行 `FanqieReader.exe`
-- **Android 版（1.4.8 修复版）**：[FanqieReader-Android-1.4.8.apk](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.8-android/FanqieReader-Android-1.4.8.apk)（40 MB，Android 8.0+ / 64 位，debug 签名，详见下方「安卓端」）
-  - 修复书籍详情「更多」按钮无响应、以及连载/完结状态判断反转；[旧直链](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.7-android/FanqieReader-Android-debug.apk) 也已同步为修复版
+- **Android 版（1.4.9 液态玻璃版）**：[FanqieReader-Android-1.4.9-glass.apk](https://github.com/SouthernPoleStar/Fanqie/releases/download/v1.4.9-glass/FanqieReader-Android-1.4.9-glass.apk)（40 MB，Android 8.0+ / 64 位，debug 签名，详见下方「安卓端」）
+  - 包含 1.4.8 对书籍详情「更多」按钮与连载/完结状态判断的修复，并新增液态玻璃效果
 
 > Windows 端本版本为强制更新版本：1.4.6 及更早版本启动时会要求升级后才能继续使用。
 
@@ -75,7 +75,7 @@ cd android
 
 - **自动更新**：启动时检查 GitHub Releases，发现新版本弹窗提示，一键下载并拉起安装程序；带 `Must.be.updated` 的版本强制更新（不可取消）
 
-- **动效**：视图切换淡入上浮、卡片逐条浮现、按钮按压缩放、抽屉/弹窗缓动、听书段落呼吸高亮；系统开启「减少动画」时自动关闭
+- **动效与液态玻璃**：SDF 透镜折射（顶栏、侧栏/底栏、阅读器悬浮条、抽屉、弹窗、菜单与 Toast）搭配流动色团背景，支持四套主题与设置页开关；视图切换淡入上浮、卡片逐条浮现、按钮按压缩放、抽屉/弹窗缓动、听书段落呼吸高亮；系统开启「减少动画」或「降低透明度」时自动降级
 
 - **搜索**：书名 / 作者，支持加载更多；也可粘贴番茄链接或书籍 ID
 - **书架**：本地书架与番茄官方书架双模式；官方书架支持查看、加入和移出（需登录账号）；本地书架保存封面网格、继续阅读、章节与滚动位置

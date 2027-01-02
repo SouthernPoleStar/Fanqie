@@ -6,8 +6,10 @@
   <title>番茄阅读器</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="animations.css" />
+  <link rel="stylesheet" href="liquid-glass.css" />
 </head>
 <body class="theme-dark">
+  <div id="glassBg" aria-hidden="true"></div>
   <div class="titlebar" id="titlebar">
     <div class="tb-left">
       <div class="tb-logo">番</div>
@@ -167,6 +169,14 @@
             <button class="theme-card" data-theme="paper"><span class="swatch paper"></span><b>纸白</b></button>
             <button class="theme-card" data-theme="sepia"><span class="swatch sepia"></span><b>羊皮</b></button>
             <button class="theme-card" data-theme="green"><span class="swatch green"></span><b>护眼</b></button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <label>液态玻璃</label>
+            <div class="seg" id="fq-glass-toggle">
+              <button data-glass="on" class="active">开启</button>
+              <button data-glass="off">关闭</button>
+            </div>
+            <span class="hint" style="margin:0">折射顶栏、侧栏与悬浮控件</span>
           </div>
         </div>
 
@@ -402,6 +412,7 @@
       </div>
     </div>
   </div>
+  <script src="glass.js"></script>
   <script src="app.js"></script>
 
   </body>

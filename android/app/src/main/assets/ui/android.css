@@ -108,6 +108,16 @@ body {
   overflow-y: auto;
 }
 
+/* 液态玻璃：底部导航悬浮为圆角玻璃胶囊，四周留出折射空间 */
+html.fq-glass-on .sidebar {
+  width: calc(100% - 20px);
+  margin: 0 10px 8px;
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  border-radius: 22px;
+  border: none;
+}
+html.fq-glass-on .nav-item { border-radius: 16px; }
+
 /* 按钮禁用桌面 hover 粘滞 */
 .btn:hover, .pill-btn:hover, .nav-item:hover { filter: none; }
 

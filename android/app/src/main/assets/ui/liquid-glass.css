@@ -1,0 +1,182 @@
+/* ============================================================
+   番茄阅读器 · 液态玻璃材质层（配合 glass.js 折射引擎）
+   参考 CurrentMusic（MIT）与 Apple HIG / hyalite--liquid-glass
+   仅增强顶栏、侧栏、阅读器悬浮条、抽屉、弹窗与菜单，不改正文排版
+   ============================================================ */
+
+:root {
+  --fq-lens-blur: 1.5px;
+  --fq-film: rgba(26, 30, 38, .56);
+  --fq-film-strong: rgba(30, 34, 43, .72);
+  --fq-border: rgba(255, 255, 255, .14);
+  --fq-edge:
+    inset 0 0 0 .5px rgba(255, 255, 255, .24),
+    inset -.6px .7px 0 .5px rgba(255, 255, 255, .16),
+    inset 0 0 0 1.5px rgba(0, 0, 0, .06),
+    inset 0 0 8px 2px rgba(255, 255, 255, .03);
+  --fq-float: 0 12px 36px rgba(0, 0, 0, .40);
+  --fq-blob1: rgba(233, 161, 59, .34);
+  --fq-blob2: rgba(110, 138, 255, .26);
+  --fq-reader-bg: rgba(15, 17, 20, .92);
+  --fq-reader-fade: rgba(15, 17, 20, .94);
+}
+
+body.theme-paper {
+  --fq-film: rgba(255, 253, 247, .66);
+  --fq-film-strong: rgba(255, 253, 247, .82);
+  --fq-border: rgba(60, 48, 30, .12);
+  --fq-edge:
+    inset 0 0 0 .5px rgba(255, 255, 255, .92),
+    inset -.6px .7px 0 .5px rgba(255, 255, 255, .72),
+    inset 0 0 0 1px rgba(60, 48, 30, .09),
+    inset 0 0 8px 2px rgba(255, 255, 255, .42);
+  --fq-float: 0 10px 30px rgba(80, 60, 30, .14);
+  --fq-blob1: rgba(233, 161, 59, .26);
+  --fq-blob2: rgba(242, 156, 187, .22);
+  --fq-reader-bg: rgba(245, 241, 232, .95);
+  --fq-reader-fade: rgba(245, 241, 232, .97);
+}
+
+body.theme-sepia {
+  --fq-film: rgba(247, 236, 216, .66);
+  --fq-film-strong: rgba(247, 236, 216, .82);
+  --fq-border: rgba(90, 60, 25, .13);
+  --fq-edge:
+    inset 0 0 0 .5px rgba(255, 255, 255, .86),
+    inset -.6px .7px 0 .5px rgba(255, 255, 255, .66),
+    inset 0 0 0 1px rgba(90, 60, 25, .10),
+    inset 0 0 8px 2px rgba(255, 255, 255, .36);
+  --fq-float: 0 10px 30px rgba(90, 60, 20, .16);
+  --fq-blob1: rgba(214, 140, 48, .28);
+  --fq-blob2: rgba(176, 116, 196, .20);
+  --fq-reader-bg: rgba(239, 227, 204, .95);
+  --fq-reader-fade: rgba(239, 227, 204, .97);
+}
+
+body.theme-green {
+  --fq-film: rgba(242, 248, 239, .68);
+  --fq-film-strong: rgba(242, 248, 239, .84);
+  --fq-border: rgba(35, 75, 45, .12);
+  --fq-edge:
+    inset 0 0 0 .5px rgba(255, 255, 255, .90),
+    inset -.6px .7px 0 .5px rgba(255, 255, 255, .70),
+    inset 0 0 0 1px rgba(35, 75, 45, .09),
+    inset 0 0 8px 2px rgba(255, 255, 255, .40);
+  --fq-float: 0 10px 30px rgba(20, 60, 30, .14);
+  --fq-blob1: rgba(47, 125, 79, .24);
+  --fq-blob2: rgba(122, 192, 152, .24);
+  --fq-reader-bg: rgba(231, 240, 228, .95);
+  --fq-reader-fade: rgba(231, 240, 228, .97);
+}
+
+/* ---------- 流动色团：给折射透镜提供可被拉弯的画面 ---------- */
+#glassBg {
+  position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background: var(--bg);
+}
+#glassBg::before, #glassBg::after {
+  content: ''; position: absolute; width: 125%; height: 125%;
+  -webkit-mask-image: radial-gradient(ellipse, #000, rgba(0, 0, 0, .65) 32%, transparent 70%);
+  mask-image: radial-gradient(ellipse, #000, rgba(0, 0, 0, .65) 32%, transparent 70%);
+  transition: background-color .8s ease;
+  animation: fqBlobDrift 26s ease-in-out infinite alternate;
+}
+#glassBg::before { top: -40%; left: -38%; background: var(--fq-blob1); }
+#glassBg::after {
+  right: -38%; bottom: -40%; background: var(--fq-blob2);
+  animation-duration: 34s; animation-direction: alternate-reverse;
+  --fq-drift-x: -26%; --fq-drift-y: -22%;
+}
+@keyframes fqBlobDrift {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(var(--fq-drift-x, 26%), var(--fq-drift-y, 22%), 0); }
+}
+
+.app { position: relative; z-index: 1; }
+
+/* ---------- 液态玻璃材质 ---------- */
+html.fq-glass-on .titlebar,
+html.fq-glass-on .sidebar,
+html.fq-glass-on .reader-head,
+html.fq-glass-on .reader-pill,
+html.fq-glass-on .drawer,
+html.fq-glass-on .modal-box,
+html.fq-glass-on .ctx-menu,
+html.fq-glass-on .toast {
+  background: var(--fq-film) !important;
+  border-color: var(--fq-border);
+  -webkit-backdrop-filter: var(--fq-lens, blur(18px) saturate(160%));
+  backdrop-filter: var(--fq-lens, blur(18px) saturate(160%));
+  box-shadow: var(--fq-edge), var(--fq-float);
+}
+html.fq-glass-on .modal-box,
+html.fq-glass-on .drawer,
+html.fq-glass-on .ctx-menu,
+html.fq-glass-on .toast { background: var(--fq-film-strong) !important; }
+
+/* 阅读器背景微微透出流动色团，让顶部与底部悬浮玻璃有画面可折射 */
+html.fq-glass-on .reader { background: var(--fq-reader-bg); }
+html.fq-glass-on .reader::after {
+  background: linear-gradient(to top, var(--fq-reader-fade) 18%, rgba(0, 0, 0, 0));
+}
+
+/* 滚动 / 不支持折射时退回轻量磨砂，保证流畅与可读 */
+html.fq-glass-lite .titlebar,
+html.fq-glass-lite .sidebar,
+html.fq-glass-lite .reader-head,
+html.fq-glass-lite .reader-pill,
+html.fq-glass-lite .drawer,
+html.fq-glass-lite .modal-box,
+html.fq-glass-lite .ctx-menu,
+html.fq-glass-lite .toast,
+html.fq-glass-fallback .titlebar,
+html.fq-glass-fallback .sidebar,
+html.fq-glass-fallback .reader-head,
+html.fq-glass-fallback .reader-pill,
+html.fq-glass-fallback .drawer,
+html.fq-glass-fallback .modal-box,
+html.fq-glass-fallback .ctx-menu,
+html.fq-glass-fallback .toast {
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+/* 关闭玻璃 / 系统要求降低透明度：退回实体材质 */
+html:not(.fq-glass-on) .titlebar,
+html:not(.fq-glass-on) .sidebar,
+html:not(.fq-glass-on) .reader-head,
+html:not(.fq-glass-on) .reader-pill,
+html:not(.fq-glass-on) .drawer,
+html:not(.fq-glass-on) .modal-box,
+html:not(.fq-glass-on) .ctx-menu,
+html:not(.fq-glass-on) .toast,
+html.fq-no-glass .titlebar,
+html.fq-no-glass .sidebar,
+html.fq-no-glass .reader-head,
+html.fq-no-glass .reader-pill,
+html.fq-no-glass .drawer,
+html.fq-no-glass .modal-box,
+html.fq-no-glass .ctx-menu,
+html.fq-no-glass .toast {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--shadow);
+}
+html:not(.fq-glass-on) .reader { background: var(--bg); }
+html:not(.fq-glass-on) #glassBg::before,
+html:not(.fq-glass-on) #glassBg::after { animation: none; opacity: .55; }
+
+@media (prefers-reduced-transparency: reduce) {
+  html.fq-glass-on .titlebar,
+  html.fq-glass-on .sidebar,
+  html.fq-glass-on .reader-head,
+  html.fq-glass-on .reader-pill,
+  html.fq-glass-on .drawer,
+  html.fq-glass-on .modal-box,
+  html.fq-glass-on .ctx-menu,
+  html.fq-glass-on .toast { background: var(--panel) !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #glassBg::before, #glassBg::after { animation: none !important; }
+}
